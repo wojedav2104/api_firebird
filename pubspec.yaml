@@ -1,0 +1,15 @@
+name: api_server
+description: API Backend en Dart para Flutter (Firebird 2.5.9)
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  shelf: ^1.4.1
+  shelf_cors_headers: ^0.1.5
+  shelf_router: ^1.1.4
+  dart_jsonwebtoken: ^3.4.1
+  cryptography: ^2.7.0
+
