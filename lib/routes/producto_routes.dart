@@ -24,7 +24,9 @@ class ProductoRoutes {
       });
 
   Future<Response> _getOne(Request req, String sId) => _wrap(() async {
-        final miProducto = await repo.getById(int.parse(sId));
+        final iId = _parseId(sId);
+        if (iId == null) return _error(400, 'ID inválido');
+        final miProducto = await repo.getById(iId);
         if (miProducto == null) return _error(404, 'Producto no encontrado');
         return _json(miProducto.toJson());
       });
@@ -37,7 +39,8 @@ class ProductoRoutes {
       });
 
   Future<Response> _update(Request req, String sId) => _wrap(() async {
-        final iId = int.parse(sId);
+        final iId = _parseId(sId);
+        if (iId == null) return _error(400, 'ID inválido');
         final miExistente = await repo.getById(iId);
         if (miExistente == null) return _error(404, 'Producto no encontrado');
         final miBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
@@ -46,18 +49,24 @@ class ProductoRoutes {
       });
 
   Future<Response> _delete(Request req, String sId) => _wrap(() async {
-        final iId = int.parse(sId);
+        final iId = _parseId(sId);
+        if (iId == null) return _error(400, 'ID inválido');
         final miExistente = await repo.getById(iId);
         if (miExistente == null) return _error(404, 'Producto no encontrado');
         await repo.delete(iId);
         return Response(204);
       });
 
+  int? _parseId(String sId) => int.tryParse(sId);
+
   Future<Response> _wrap(Future<Response> Function() fnAccion) async {
     try {
       return await fnAccion();
     } catch (e) {
-      return _error(500, e.toString());
+      // El detalle del error va al log del servicio (journalctl -u dart_api ya agrega fecha y hora); al cliente solo
+      // un mensaje genérico, para no filtrar SQL, rutas ni stderr hacia internet.
+      print('[ERROR] ${e.toString()}');
+      return _error(500, 'Error interno del servidor');
     }
   }
 
