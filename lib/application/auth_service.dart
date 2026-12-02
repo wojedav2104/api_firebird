@@ -1,6 +1,8 @@
 import 'package:api_server/infrastructure/jwt_service.dart';
 
+
 class LoginResult {
+
   final String accessToken;
   final String refreshToken;
   final int    userId;
@@ -8,17 +10,19 @@ class LoginResult {
   final String username;
   final bool   esAdmin;
 
-  const LoginResult({required this.accessToken, required this.refreshToken, required this.userId,
-    required this.tenant, required this.username, required this.esAdmin});
+  const LoginResult({required this.accessToken, required this.refreshToken, required this.userId, required this.tenant, required this.username, required this.esAdmin});
+
 }
+
 
 abstract class AuthService {
   Future<LoginResult?> login({required String tenant, required String username, required String password});
 }
 
-/// Etapa de pruebas: credenciales fijas cluny/admin/1234. El contrato con Flutter es idéntico al real,
-/// así que al pasar a FirebirdAuthService solo cambia esta implementación (DIP).
+
+/// Etapa de pruebas: credenciales fijas cluny/admin/1234. El contrato con Flutter es idéntico al real, así que al pasar a FirebirdAuthService solo cambia esta implementación (DIP).
 class MockAuthService implements AuthService {
+
   final JwtService jwt;
   final String    tenantMock;
   final String    userMock;
@@ -39,5 +43,6 @@ class MockAuthService implements AuthService {
       esAdmin:      true,
     );
   }
+
 }
 

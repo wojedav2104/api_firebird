@@ -1,21 +1,19 @@
 import '../db/firebird_service.dart';
 import '../models/producto.dart';
 
+
 class ProductoRepository {
+
   final FirebirdService db;
   ProductoRepository(this.db);
 
   Future<List<Producto>> getAll() async {
-    final lstFilas = await db.query(
-        'SELECT PRD_IDENTI, PRD_CODIGO, PRD_NOMBRE, PRD_PRECIO, PRD_DESCRI '
-        'FROM PRODUCTOS ORDER BY PRD_IDENTI');
+    final lstFilas = await db.query('SELECT PRD_IDENTI, PRD_CODIGO, PRD_NOMBRE, PRD_PRECIO, PRD_DESCRI FROM PRODUCTOS ORDER BY PRD_IDENTI');
     return lstFilas.map(Producto.fromMap).toList();
   }
 
   Future<Producto?> getById(int iId) async {
-    final lstFilas = await db.query(
-        'SELECT PRD_IDENTI, PRD_CODIGO, PRD_NOMBRE, PRD_PRECIO, PRD_DESCRI '
-        'FROM PRODUCTOS WHERE PRD_IDENTI = $iId');
+    final lstFilas = await db.query('SELECT PRD_IDENTI, PRD_CODIGO, PRD_NOMBRE, PRD_PRECIO, PRD_DESCRI FROM PRODUCTOS WHERE PRD_IDENTI = $iId');
     if (lstFilas.isEmpty) return null;
     return Producto.fromMap(lstFilas.first);
   }
@@ -31,8 +29,7 @@ class ProductoRepository {
       lstCols.add('PRD_DESCRI');
       lstVals.add(FirebirdService.escape(miProducto.s_descri));
     }
-    final sSql = 'INSERT INTO PRODUCTOS (${lstCols.join(', ')}) '
-        'VALUES (${lstVals.join(', ')}) RETURNING PRD_IDENTI';
+    final sSql = 'INSERT INTO PRODUCTOS (${lstCols.join(', ')}) VALUES (${lstVals.join(', ')}) RETURNING PRD_IDENTI';
     return db.insertReturningId(sSql);
   }
 
@@ -45,12 +42,12 @@ class ProductoRepository {
     if (miProducto.s_descri != null) {
       lstSets.add('PRD_DESCRI = ${FirebirdService.escape(miProducto.s_descri)}');
     }
-    await db.execute(
-        'UPDATE PRODUCTOS SET ${lstSets.join(', ')} WHERE PRD_IDENTI = $iId');
+    await db.execute('UPDATE PRODUCTOS SET ${lstSets.join(', ')} WHERE PRD_IDENTI = $iId');
     return true;
   }
 
   Future<void> delete(int iId) async {
     await db.execute('DELETE FROM PRODUCTOS WHERE PRD_IDENTI = $iId');
   }
+
 }

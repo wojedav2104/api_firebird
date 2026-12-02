@@ -3,7 +3,9 @@ import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 import 'package:api_server/application/auth_service.dart';
 
+
 class AuthRoutes {
+
   final AuthService auth;
   AuthRoutes(this.auth);
 
@@ -37,9 +39,8 @@ class AuthRoutes {
     }
   }
 
-  Response _json(dynamic d, {int s = 200}) => Response(s, body: jsonEncode(d),
-      headers: {'Content-Type': 'application/json; charset=utf-8'});
-  Response _error(int s, String m) => Response(s, body: jsonEncode({'error': m}),
-      headers: {'Content-Type': 'application/json; charset=utf-8'});
+  Response _json(dynamic d, {int s = 200}) => Response(s, body: jsonEncode(d), headers: {'Content-Type': 'application/json; charset=utf-8'});
+  Response _error(int s, String m)         => Response(s, body: jsonEncode({'error': m}), headers: {'Content-Type': 'application/json; charset=utf-8'});
+
 }
 

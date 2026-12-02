@@ -1,5 +1,6 @@
 import 'dart:io';
 
+
 class Config {
 
   static String get fbDatabase =>
@@ -14,11 +15,13 @@ class Config {
     if (p == null || p.isEmpty) {
       throw StateError('FB_PASSWORD no está definida en el entorno');
     }
+
     return p;
+
   }
 
-  static String get isqlPath =>
-      Platform.environment['ISQL_PATH'] ?? '/opt/firebird/bin/isql';
+
+  static String get isqlPath => Platform.environment['ISQL_PATH'] ?? '/opt/firebird/bin/isql';
 
   /// Secreto para firmar los JWT de acceso. Sin valor por defecto a propósito: si falta en el entorno, la API no arranca (mismo criterio que FB_PASSWORD). Se exigen 32 caracteres o más para que HS256 sea criptográficamente
   /// seguro. Se define en el servicio de systemd, nunca en el código.
@@ -30,7 +33,6 @@ class Config {
     return s;
   }
 
-  static int get port =>
-      int.tryParse(Platform.environment['PORT'] ?? '') ?? 8080;
+  static int get port => int.tryParse(Platform.environment['PORT'] ?? '') ?? 8080;
 
 }

@@ -2,14 +2,21 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+
 class FirebirdException implements Exception {
+
   final String message;
+
   FirebirdException(this.message);
+
   @override
   String toString() => 'FirebirdException: $message';
+
 }
 
+
 class FirebirdService {
+
   final String databasePath;
   final String user;
   final String password;
@@ -48,8 +55,7 @@ class FirebirdService {
   }
 
   Future<String> _runIsql(String script) async {
-    // CRÍTICO: isql autentica por variables de entorno cuando corre como
-    // subprocess desde un usuario distinto al dueño de la DB.
+    // CRÍTICO: isql autentica por variables de entorno cuando corre como subprocess desde un usuario distinto al dueño de la DB.
     final process = await Process.start(
       isqlPath,
       ['-q', databasePath],
@@ -67,6 +73,7 @@ class FirebirdService {
 
     String stdout, stderr;
     int exitCode;
+
     try {
       final results = await Future.wait([stdoutF, stderrF, process.exitCode])
           .timeout(timeout);
@@ -89,6 +96,7 @@ class FirebirdService {
   }
 
   List<Map<String, dynamic>> _parseListOutput(String output) {
+
     final rows = <Map<String, dynamic>>[];
     var current = <String, dynamic>{};
 
@@ -119,6 +127,7 @@ class FirebirdService {
   }
 
   static String escape(dynamic value) {
+
     if (value == null) return 'NULL';
     if (value is num) return value.toString();
     if (value is bool) return value ? '1' : '0';

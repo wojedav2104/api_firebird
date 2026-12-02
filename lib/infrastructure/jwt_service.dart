@@ -1,8 +1,9 @@
 import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
 
-/// Claims firmados dentro del access token. El tenant va firmado aquí y es
-/// la ÚNICA fuente de verdad para saber a qué seguridad_<tenant>.fdb apuntar.
+
+/// Claims firmados dentro del access token. El tenant va firmado aquí y es la ÚNICA fuente de verdad para saber a qué seguridad_<tenant>.fdb apuntar.
 class JwtClaims {
+
   final int    userId;
   final String tenant;
   final String username;
@@ -28,9 +29,12 @@ class JwtClaims {
         username: m['username'] as String,
         esAdmin:  m['admin'] == true,
       );
+
 }
 
+
 class JwtService {
+
   final String   secret;
   final Duration accessTtl;
 
@@ -46,5 +50,6 @@ class JwtService {
     final jwt = JWT.verify(token, SecretKey(secret), issuer: 'vsconta');
     return JwtClaims.fromMap(jwt.payload as Map<String, dynamic>);
   }
+
 }
 

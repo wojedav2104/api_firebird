@@ -16,6 +16,7 @@ import 'routes/producto_routes.dart';
 
 
 class ApiServer {
+
   Future<HttpServer> start() async {
     // 1. Servicio de base de datos
     final db = FirebirdService(
@@ -25,8 +26,7 @@ class ApiServer {
       isqlPath: Config.isqlPath,
     );
 
-    // 2. Autenticación. Etapa de pruebas: MockAuthService con credenciales fijas (cluny/admin/1234); el contrato con
-    //    Flutter ya es el definitivo (tenant/username/password → tokens), así que cuando exista FirebirdAuthService
+    // 2. Autenticación. Etapa de pruebas: MockAuthService con credenciales fijas (cluny/admin/1234); el contrato con Flutter ya es el definitivo (tenant/username/password → tokens), así que cuando exista FirebirdAuthService
     //    solo cambia esta línea (DIP). El access token dura 15 minutos.
     final jwt          = JwtService(secret: Config.jwtSecret, accessTtl: const Duration(minutes: 15));
     final authService  = MockAuthService(jwt: jwt, tenantMock: 'cluny', userMock: 'admin', passMock: '1234');
@@ -51,8 +51,7 @@ class ApiServer {
       ..mount('/', authRoutes.call)
       ..mount('/', productoRoutes.call);
 
-    // 5. Pipeline con middlewares en orden:
-    //    logRequests → CORS → tenant → handler
+    // 5. Pipeline con middlewares en orden: logRequests → CORS → tenant → handler
     final handler = const Pipeline()
         .addMiddleware(logRequests())
         .addMiddleware(corsHeaders(
@@ -85,4 +84,5 @@ class ApiServer {
           return inner(req);
         };
   }
+
 }

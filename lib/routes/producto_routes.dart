@@ -4,7 +4,9 @@ import 'package:shelf_router/shelf_router.dart';
 import '../models/producto.dart';
 import '../repositories/producto_repository.dart';
 
+
 class ProductoRoutes {
+
   final ProductoRepository repo;
   ProductoRoutes(this.repo);
 
@@ -63,8 +65,7 @@ class ProductoRoutes {
     try {
       return await fnAccion();
     } catch (e) {
-      // El detalle del error va al log del servicio (journalctl -u dart_api ya agrega fecha y hora); al cliente solo
-      // un mensaje genérico, para no filtrar SQL, rutas ni stderr hacia internet.
+      // El detalle del error va al log del servicio (journalctl -u dart_api ya agrega fecha y hora); al cliente solo un mensaje genérico, para no filtrar SQL, rutas ni stderr hacia internet.
       print('[ERROR] ${e.toString()}');
       return _error(500, 'Error interno del servidor');
     }
@@ -81,4 +82,5 @@ class ProductoRoutes {
         body: jsonEncode({'error': sMsg}),
         headers: {'Content-Type': 'application/json; charset=utf-8'},
       );
+
 }
