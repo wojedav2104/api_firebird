@@ -6,6 +6,7 @@ import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
 import 'package:shelf_cors_headers/shelf_cors_headers.dart';
 
+import 'application/auth_middleware.dart';
 import 'application/auth_service.dart';
 import 'config/config.dart';
 import 'db/firebird_service.dart';
@@ -42,16 +43,25 @@ class ApiServer {
             headers: {'Content-Type': 'application/json'},
           ))
       ..get('/api/whoami', (Request req) {
-        final empresa = req.headers['X-Empresa'] ?? '(sin tenant)';
+        // Echo de los claims ya verificados por el middleware: la app lo usa para comprobar su sesión (y de paso confirma que el token viaja y se valida bien). El header X-Empresa queda obsoleto: el tenant válido es el que viene 
+        // firmado en el JWT.
+        final clClaims = req.context['claims'] as JwtClaims?;
         return Response.ok(
-          jsonEncode({'empresa': empresa}),
+          jsonEncode({
+            'userId':   clClaims?.userId,
+            'tenant':   clClaims?.tenant,
+            'username': clClaims?.username,
+            'esAdmin':  clClaims?.esAdmin,
+          }),
           headers: {'Content-Type': 'application/json'},
         );
       })
+
       ..mount('/', authRoutes.call)
       ..mount('/', productoRoutes.call);
 
-    // 5. Pipeline con middlewares en orden: logRequests → CORS → tenant → handler
+    // 5. Pipeline con middlewares en orden: logRequests → CORS → autenticación (JWT) → tenant → handler
+    //    La autenticación va DESPUÉS de CORS a propósito: el preflight OPTIONS que manda el navegador antes de cada petición lo responde corsHeaders y nunca llega a exigir token.
     final handler = const Pipeline()
         .addMiddleware(logRequests())
         .addMiddleware(corsHeaders(
@@ -60,6 +70,10 @@ class ApiServer {
             ACCESS_CONTROL_ALLOW_METHODS: 'GET, POST, PUT, DELETE, OPTIONS',
             ACCESS_CONTROL_ALLOW_HEADERS: 'Content-Type, X-Empresa, Authorization',
           },
+        ))
+        .addMiddleware(autenticarJwt(
+          jwt:              jwt,
+          lstRutasPublicas: ['/api/auth/login', '/api/health'],
         ))
         .addMiddleware(_tenantMiddleware())
         .addHandler(router.call);
