@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 import 'package:api_server/application/auth_service.dart';
+import 'package:api_server/db/firebird_service.dart';
 
 
 class AuthRoutes {
@@ -34,6 +35,8 @@ class AuthRoutes {
         'username':     res.username,
         'esAdmin':      res.esAdmin,
       });
+    } on FirebirdException {
+      return _error(500, 'Error de base de datos');
     } catch (_) {
       return _error(400, 'Solicitud inválida');
     }

@@ -8,6 +8,7 @@ import 'package:shelf_cors_headers/shelf_cors_headers.dart';
 
 import 'application/auth_middleware.dart';
 import 'application/auth_service.dart';
+import 'application/firebird_auth_service.dart';
 import 'config/config.dart';
 import 'db/firebird_service.dart';
 import 'infrastructure/jwt_service.dart';
@@ -27,10 +28,16 @@ class ApiServer {
       isqlPath: Config.isqlPath,
     );
 
-    // 2. Autenticación. Etapa de pruebas: MockAuthService con credenciales fijas (cluny/admin/1234); el contrato con Flutter ya es el definitivo (tenant/username/password → tokens), así que cuando exista FirebirdAuthService
-    //    solo cambia esta línea (DIP). El access token dura 15 minutos.
+    // 2. Autenticación real contra Firebird: cada tenant tiene su BD de seguridad en databases/<tenant>/seguridad.fdb. El access token dura 15 minutos.
     final jwt          = JwtService(secret: Config.jwtSecret, accessTtl: const Duration(minutes: 15));
-    final authService  = MockAuthService(jwt: jwt, tenantMock: 'cluny', userMock: 'admin', passMock: '1234');
+    final authService  = FirebirdAuthService(
+      jwt:          jwt,
+      databasesRoot: Config.databasesRoot,
+      dbUser:        Config.fbUser,
+      dbPassword:    Config.fbPassword,
+      isqlPath:      Config.isqlPath,
+    );
+
     final authRoutes   = AuthRoutes(authService).router;
 
     // 3. Rutas de productos (CRUD)
