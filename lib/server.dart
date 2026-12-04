@@ -67,8 +67,9 @@ class ApiServer {
           },
         ))
         .addMiddleware(autenticarJwt(
-          jwt:              jwt,
-          lstRutasPublicas: ['/api/auth/login', '/api/health'],
+          jwt: jwt,
+          // refresh y logout son públicas por diseño: se llaman justo cuando el access token ya expiró (refresh) o al descartar la sesión (logout, con el refresh token en el body).
+          lstRutasPublicas: ['/api/auth/login', '/api/auth/refresh', '/api/auth/logout', '/api/health'],
         ))
         .addMiddleware(_tenantMiddleware())
         .addHandler(router.call);

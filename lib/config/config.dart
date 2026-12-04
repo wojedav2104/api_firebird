@@ -49,4 +49,8 @@ class Config {
 
   static int get port => int.tryParse(Platform.environment['PORT'] ?? '') ?? 8080;
 
+  /// Hito 2: vigencia del refresh token en días (una fila por usuario en REFRESH_TOKENS; el hash SHA-256 en RFT_TOKENH, el token completo solo vive en el cliente). Configurable con REFRESH_TOKEN_DIAS.
+  static int get refreshTokenDias =>
+      int.tryParse(Platform.environment['REFRESH_TOKEN_DIAS'] ?? '') ?? 30;
+
 }

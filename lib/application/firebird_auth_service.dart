@@ -1,7 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:api_server/application/auth_service.dart';
 import 'package:api_server/application/tenant_resolver.dart';
+import 'package:api_server/config/config.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:api_server/db/firebird_service.dart';
 import 'package:api_server/infrastructure/jwt_service.dart';
 import 'package:api_server/infrastructure/password_hasher.dart';
@@ -98,10 +102,13 @@ class FirebirdAuthService implements AuthService {
       esAdmin : (oFila['usr_adminx'] as String?) == 'T',
     );
 
-    // 7. Respuesta. El refreshToken sigue siendo de mock hasta el hito 2 (tabla REFRESH_TOKENS real).
+    // 7. Tokens. El access firma los claims; el refresh se graba como sesión única del usuario en REFRESH_TOKENS (solo su hash). Si isql falla al grabar, FirebirdException sube hasta la ruta y se reporta como 500: es un problema de 
+    //    infra, no de credenciales.
+    final String sRefreshToken = await _nuevaSesion(oDb, clClaims.userId);
+
     return LoginResult(
       accessToken : jwt.issueAccessToken(clClaims),
-      refreshToken: 'mock-refresh-token',
+      refreshToken: sRefreshToken,
       userId      : clClaims.userId,
       tenant      : clClaims.tenant,
       username    : clClaims.username,
@@ -111,5 +118,142 @@ class FirebirdAuthService implements AuthService {
 
   }
 
-}
+  // ── Hito 2: sesión única por usuario (REFRESH_TOKENS) ─────────────────
 
+  @override
+  Future<LoginResult?> refrescarSesion({
+    required String tenant,
+    required String refreshToken,
+  }) async {
+
+    // 1. Alias de tenant (mismo criterio que login)
+    final String sTenant;
+    try {
+      sTenant = TenantResolver.validar(tenant);
+    } on FormatException {
+      return null;
+    }
+
+    // 2. Abrir seguridad.fdb del tenant
+    final FirebirdService oDb = crearDb(
+      TenantResolver.prefijoLocal(TenantResolver.rutaSeguridad(sTenant)),
+    );
+
+    // 3. Buscar la sesión por el hash del token presentado. El JOIN re-valida
+    //    al usuario: si se borró, la sesión muere aquí.
+    final String sTokenHash = await _hashToken(refreshToken);
+    final List<Map<String, dynamic>> lstFilas;
+    try {
+      lstFilas = await oDb.query(
+        'SELECT '
+          'RFT_EXPIRA, RFT_VIGENT, USR_IDENTI, USR_NOMBRE, USR_ACTIVO, USR_ADMINX, BDD_NOMBRE '
+        'FROM '
+          'REFRESH_TOKENS '
+          'JOIN USUARIOS '
+            'ON RFT_IDEUSU = USR_IDENTI '
+          'LEFT JOIN BASES_DATOS '
+            'ON USR_IDEBDD = BDD_IDENTI '
+        'WHERE '
+          'RFT_TOKENH = ${FirebirdService.escape(sTokenHash)}',
+      );
+    } catch (_) {
+      return null;
+    }
+    if (lstFilas.isEmpty) return null;
+    final Map<String, dynamic> oFila = lstFilas.first;
+
+    // 4. Vigencia: token activo, no expirado y usuario activo.
+    if ((oFila['rft_vigent'] as String?) != 'T') return null;
+    if ((oFila['usr_activo'] as String?) != 'T') return null;
+    final String? sExpira = oFila['rft_expira'] as String?;
+    final DateTime? dExpira = (sExpira == null)
+        ? null
+        : DateTime.tryParse(sExpira.split('.').first.replaceFirst(' ', 'T'));
+    if (dExpira == null || dExpira.isBefore(DateTime.now())) return null;
+
+    // 5. Claims y sesión nueva. La rotación es inmediata: el token que se
+    //    presentó deja de valer (su hash ya no está en la BD).
+    final JwtClaims clClaims = JwtClaims(
+      userId  : (oFila['usr_identi'] as num).toInt(),
+      tenant  : sTenant,
+      username: (oFila['usr_nombre'] as String?) ?? '',
+      esAdmin : (oFila['usr_adminx'] as String?) == 'T',
+    );
+    final String sRefreshNuevo = await _nuevaSesion(oDb, clClaims.userId);
+
+    return LoginResult(
+      accessToken : jwt.issueAccessToken(clClaims),
+      refreshToken: sRefreshNuevo,
+      userId      : clClaims.userId,
+      tenant      : clClaims.tenant,
+      username    : clClaims.username,
+      esAdmin     : clClaims.esAdmin,
+      bdInicial   : '${oFila['bdd_nombre'] ?? ''}'.trim(),
+    );
+
+  }
+
+  @override
+  Future<void> cerrarSesion({
+    required String tenant,
+    required String refreshToken,
+  }) async {
+
+    // 1. Alias de tenant
+    final String sTenant;
+    try {
+      sTenant = TenantResolver.validar(tenant);
+    } on FormatException {
+      return;
+    }
+
+    // 2. Abrir seguridad.fdb del tenant
+    final FirebirdService oDb = crearDb(
+      TenantResolver.prefijoLocal(TenantResolver.rutaSeguridad(sTenant)),
+    );
+
+    // 3. Revocar: la fila del token presentado queda RFT_VIGENT='F'. Si el
+    //    token ya no existe (rotado o revocado antes), no hay nada que hacer.
+    final String sTokenHash = await _hashToken(refreshToken);
+    try {
+      await oDb.execute(
+        "UPDATE REFRESH_TOKENS SET RFT_VIGENT = 'F' "
+        'WHERE RFT_TOKENH = ${FirebirdService.escape(sTokenHash)}',
+      );
+    } catch (_) {
+      // Logout best-effort: un problema de BD no debe impedir salir.
+    }
+
+  }
+
+  /// Deja al usuario con una única sesión nueva: elimina la fila anterior y graba el hash del token recién generado. El trigger asigna RFT_IDENTI, RFT_CREADO usa su default y DATEADD toma la hora del servidor Firebird.
+  /// Devuelve el token completo: el hash es lo único que queda en la BD.
+  Future<String> _nuevaSesion(FirebirdService oDb, int nUserId) async {
+    final String sToken     = _tokenAleatorio();
+    final String sTokenHash = await _hashToken(sToken);
+    await oDb.execute(
+      'DELETE FROM REFRESH_TOKENS WHERE RFT_IDEUSU = $nUserId',
+    );
+    await oDb.execute(
+      'INSERT INTO REFRESH_TOKENS (RFT_IDEUSU, RFT_TOKENH, RFT_EXPIRA, RFT_VIGENT) '
+      'VALUES ($nUserId, ${FirebirdService.escape(sTokenHash)}, '
+      "DATEADD(${Config.refreshTokenDias} DAY TO CURRENT_TIMESTAMP), 'T')",
+    );
+    return sToken;
+  }
+
+  /// 32 bytes criptográficamente aleatorios → 64 caracteres hex.
+  static String _tokenAleatorio() {
+    final Random oAzar = Random.secure();
+    return List<int>.generate(32, (_) => oAzar.nextInt(256))
+        .map((n) => n.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+
+  /// SHA-256 del token en hex (64 caracteres: justo D_NOMBRE_064). Así un volcado de seguridad.fdb no expone tokens utilizables.
+  static Future<String> _hashToken(String sToken) async {
+    final List<int> nDigest = (await Sha256().hash(utf8.encode(sToken))).bytes;
+    return nDigest.map((n) => n.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+}
