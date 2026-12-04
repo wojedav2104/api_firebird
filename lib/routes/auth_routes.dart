@@ -34,6 +34,7 @@ class AuthRoutes {
         'tenant':       res.tenant,
         'username':     res.username,
         'esAdmin':      res.esAdmin,
+        'bdInicial':    res.bdInicial,
       });
     } on FirebirdException {
       return _error(500, 'Error de base de datos');

@@ -1,0 +1,115 @@
+FIREBIRD 2.5.9 SQL (CARPETA DONDE ESTÁ INSTALADO)
+========================================================================================================================
+/opt/firebird/
+
+
+DETENER EL SERVICIO DE FIREBIRD
+========================================================================================================================
+systemctl stop firebird.service
+
+
+REINICIAR EL SERVICIO DE FIREBIRD
+========================================================================================================================
+systemctl restart firebird.service
+
+
+ESTRUCTURA DEL ÁRBOL DE LA APLICACIÓN API_SERVER (usada para conectar la aplicación Flutter con Firebird 2.5.9)
+========================================================================================================================
+root@vps3832812:~# cd /opt/apis
+root@vps3832812:/opt/apis# tree
+.
+├── api_server
+├── bin
+│   └── server.dart
+├── deploy.sh
+├── lib
+│   ├── application
+│   │   ├── auth_middleware.dart
+│   │   ├── auth_service.dart
+│   │   ├── firebird_auth_service.dart
+│   │   ├── firebird_auth_service_ant.dart
+│   │   └── tenant_resolver.dart
+│   ├── config
+│   │   └── config.dart
+│   ├── db
+│   │   └── firebird_service.dart
+│   ├── infrastructure
+│   │   ├── jwt_service.dart
+│   │   └── password_hasher.dart
+│   ├── routes
+│   │   └── auth_routes.dart
+│   └── server.dart
+├── pubspec.lock
+├── pubspec.yaml
+└── tool
+    └── crear_usuario.dart
+
+8 directories, 17 files
+
+
+ESTRUCTURA DEL ÁRBOL DE LAS BASES DE DATOS DE LOS CLIENTES (incluidos los modelos)
+========================================================================================================================
+root@vps3832812:/opt/apis# cd /var/lib/firebird/vs_conta
+root@vps3832812:/var/lib/firebird/vs_conta# tree
+.
+├── backups
+│   ├── asebriano
+│   ├── cluny
+│   ├── psamaniego
+│   └── rsanchez
+├── databases
+│   ├── asebriano
+│   │   └── seguridad.fdb
+│   ├── cluny
+│   │   ├── asuncion.fdb
+│   │   ├── pozocolorado.fdb
+│   │   └── seguridad.fdb
+│   ├── psamaniego
+│   │   └── seguridad.fdb
+│   └── rsanchez
+│       └── seguridad.fdb
+└── modelos
+    ├── conta_master.fdb
+    ├── seguridad_master.SQL
+    └── seguridad_master.fdb
+
+11 directories, 9 files
+
+
+COMPILAR Y EJECUTAR (para que Chrome se pueda conectar a las bases de datos del VPS)
+========================================================================================================================
+cd D:\Flutter_aplicaciones\vs_conta
+flutter run -d chrome --dart-define=API_BASE_URL=https://www.vanguardiasystems.net/api --web-port=5000
+
+NOTA: --web-port=5000 es para que siempre se conecte al puerto 5000 y funcionen las shared preferences
+
+
+COMPILAR PARA LUEGO COPIAR LA APLICACIÓN EN EL VPS (para poder ingresar desde: www.vanguardiasystems.net/vs_conta)
+========================================================================================================================
+flutter build web --release --base-href /vs_conta/
+
+NOTA: El --base-href es lo que hace que las rutas internas apunten a /vs_conta/
+
+
+VARIABLES DEL ENTORNO USADAS POR LA API
+========================================================================================================================
+/etc/dart-api/env
+
+
+COMPILAR LA API SIN INTERRUMPIR EL SERVICIO
+========================================================================================================================
+cd /opt/apis
+dart compile exe bin/server.dart -o api_server.new
+mv api_server.new api_server
+systemctl restart dart_api.service
+systemctl status dart_api.service
+
+
+GIT DE API_SERVER
+========================================================================================================================
+cd /opt/apis
+git status
+git add .
+git commit -m "Mi comentario aquí"
+git push
+

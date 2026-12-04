@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:api_server/application/auth_service.dart';
 import 'package:api_server/application/tenant_resolver.dart';
 import 'package:api_server/db/firebird_service.dart';
@@ -64,9 +66,14 @@ class FirebirdAuthService implements AuthService {
         'WHERE '
           'UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsuario)})',
       );
-    } catch (_) {
+    } catch (oError) {
+      // Fuera: 401 uniforme (anti-enumeración). Adentro: la causa real al journal del servicio, para diagnosticar caídas de Firebird sin exponerlas al cliente.
+      stderr.writeln(
+        '[login] ${DateTime.now().toIso8601String()} tenant=$sTenant error=$oError',
+      );
       return null;
     }
+
     if (lstFilas.isEmpty) return null;
     final Map<String, dynamic> oFila = lstFilas.first;
 
@@ -78,6 +85,10 @@ class FirebirdAuthService implements AuthService {
     if (sHash == null || sHash.isEmpty) return null;
     final bool bOk = await hasher.verify(password, sHash);
     if (!bOk) return null;
+
+    // BD inicial del usuario (TAREAS 2b): BDD_NOMBRE llega del LEFT JOIN a BASES_DATOS;
+    // '' cuando no tiene una registrada (la app avisa "sin conexión a una BD").
+    final String sBdInicial = '${oFila['bdd_nombre'] ?? ''}'.trim();
 
     // 6. Claims firmados
     final JwtClaims clClaims = JwtClaims(
@@ -95,6 +106,7 @@ class FirebirdAuthService implements AuthService {
       tenant      : clClaims.tenant,
       username    : clClaims.username,
       esAdmin     : clClaims.esAdmin,
+      bdInicial   : sBdInicial,
     );
 
   }
