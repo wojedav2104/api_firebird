@@ -22,6 +22,18 @@ class Config {
 
   static String get isqlPath => Platform.environment['ISQL_PATH'] ?? '/opt/firebird/bin/isql';
 
+  /// Raíz donde viven las BD de cada tenant: $TENANTS_ROOT/<tenant>/seguridad.fdb
+  static String get tenantsRoot =>
+      Platform.environment['TENANTS_ROOT'] ?? '/var/lib/firebird/vs_conta/databases';
+
+  /// Plantilla de seguridad (para el CLI de creación de tenants, hito 5).
+  static String get securityTemplate =>
+      Platform.environment['SECURITY_TEMPLATE'] ?? '/var/lib/firebird/vs_conta/modelos/seguridad_master.fdb';
+
+  /// Plantilla de contabilidad (para el CRUD de empresas, hito 4).
+  static String get businessTemplate =>
+      Platform.environment['BUSINESS_TEMPLATE'] ?? '/var/lib/firebird/vs_conta/modelos/conta_master.fdb';
+
   /// Raíz de las bases por tenant: <raíz>/<tenant>/seguridad.fdb. Por defecto apunta a la estructura real del VPS; configurable con FB_DATABASES_ROOT por si cambia algún día.
   static String get databasesRoot => Platform.environment['FB_DATABASES_ROOT'] ?? '/var/lib/firebird/vs_conta/databases';
 

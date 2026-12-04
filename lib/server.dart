@@ -7,41 +7,30 @@ import 'package:shelf_router/shelf_router.dart';
 import 'package:shelf_cors_headers/shelf_cors_headers.dart';
 
 import 'application/auth_middleware.dart';
-import 'application/auth_service.dart';
 import 'application/firebird_auth_service.dart';
 import 'config/config.dart';
 import 'db/firebird_service.dart';
 import 'infrastructure/jwt_service.dart';
-import 'repositories/producto_repository.dart';
+import 'infrastructure/password_hasher.dart';
 import 'routes/auth_routes.dart';
-import 'routes/producto_routes.dart';
-
 
 class ApiServer {
 
   Future<HttpServer> start() async {
-    // 1. Servicio de base de datos
-    final db = FirebirdService(
-      databasePath: Config.fbDatabase,
-      user: Config.fbUser,
-      password: Config.fbPassword,
-      isqlPath: Config.isqlPath,
-    );
-
-    // 2. Autenticación real contra Firebird: cada tenant tiene su BD de seguridad en databases/<tenant>/seguridad.fdb. El access token dura 15 minutos.
+    // 1. Autenticación real contra Firebird: cada tenant tiene su BD de seguridad en databases/<tenant>/seguridad.fdb. El access token dura 15 minutos.
     final jwt          = JwtService(secret: Config.jwtSecret, accessTtl: const Duration(minutes: 15));
     final authService  = FirebirdAuthService(
-      jwt:          jwt,
-      databasesRoot: Config.databasesRoot,
-      dbUser:        Config.fbUser,
-      dbPassword:    Config.fbPassword,
-      isqlPath:      Config.isqlPath,
+      jwt    : jwt,
+      hasher : PasswordHasher(),
+      crearDb: (String sDbPath) => FirebirdService(
+        databasePath: sDbPath,
+        user        : Config.fbUser,
+        password    : Config.fbPassword,
+        isqlPath    : Config.isqlPath,
+      ),
     );
 
     final authRoutes   = AuthRoutes(authService).router;
-
-    // 3. Rutas de productos (CRUD)
-    final productoRoutes = ProductoRoutes(ProductoRepository(db)).router;
 
     // 4. Router principal
     final router = Router()
@@ -64,8 +53,7 @@ class ApiServer {
         );
       })
 
-      ..mount('/', authRoutes.call)
-      ..mount('/', productoRoutes.call);
+      ..mount('/', authRoutes.call);
 
     // 5. Pipeline con middlewares en orden: logRequests → CORS → autenticación (JWT) → tenant → handler
     //    La autenticación va DESPUÉS de CORS a propósito: el preflight OPTIONS que manda el navegador antes de cada petición lo responde corsHeaders y nunca llega a exigir token.
