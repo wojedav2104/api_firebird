@@ -58,9 +58,11 @@ Future<void> main(List<String> lstArgs) async {
   final List<Map<String, dynamic>> lstTenant = await oDb.query('SELECT TEN_NOMBRE FROM TENANT');
   if (lstTenant.isEmpty) _error('La BD del tenant "$sTenantValido" no tiene fila en TENANT');
 
+  // Esquema 2026-12: WHERE por (USR_SERVID, USR_NOMBRE).
   final List<Map<String, dynamic>> lstUsu = await oDb.query(
-    'SELECT USR_IDENTI, USR_NOMBRE FROM USUARIOS '
-    'WHERE UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
+    'SELECT USR_SERVID, USR_IDENTI, USR_NOMBRE FROM USUARIOS '
+    'WHERE USR_SERVID = ${Config.servidorNro} '
+    'AND UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
   );
   if (lstUsu.isEmpty) _error('El usuario "$sUsername" no existe en el tenant "$sTenantValido"');
   final int iUsrIdentificador = (lstUsu.first['usr_identi'] as num).toInt();
@@ -69,14 +71,15 @@ Future<void> main(List<String> lstArgs) async {
   if (sHash.length > 250) _error('Hash demasiado largo para USR_PASSWO (${sHash.length} > 250)');
 
   await oDb.execute(
-    'UPDATE USUARIOS SET USR_PASSWO = ${FirebirdService.escape(sHash)} WHERE USR_IDENTI = $iUsrIdentificador',
+    'UPDATE USUARIOS SET USR_PASSWO = ${FirebirdService.escape(sHash)} '
+    'WHERE USR_SERVID = ${Config.servidorNro} AND USR_IDENTI = $iUsrIdentificador',
   );
-
   _ok('usuario $sUsername (id=$iUsrIdentificador) -> contrasena actualizada');
 
   if (bReset) {
     await oDb.execute(
-      'DELETE FROM REFRESH_TOKENS WHERE RFT_IDEUSU = $iUsrIdentificador',
+      'DELETE FROM REFRESH_TOKENS '
+      'WHERE RFT_SERVID = ${Config.servidorNro} AND RFT_IDEUSU = $iUsrIdentificador',
     );
     _ok('usuario $sUsername (id=$iUsrIdentificador) -> refresh tokens eliminados');
   }

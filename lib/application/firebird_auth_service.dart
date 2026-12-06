@@ -60,14 +60,21 @@ class FirebirdAuthService implements AuthService {
     final String sUsuario = username.trim();
     final List<Map<String, dynamic>> lstFilas;
     try {
+      // Esquema 2026-12: PK compuesta (SERVID, IDENTI); USR_IDEBDI (una D).
+      // SERVID sale de config.json (Config.servidorNro); todos los usuarios
+      // de esta instancia del backend viven en ese SERVID.
       lstFilas = await oDb.query(
         'SELECT '
-          'USR_IDENTI, USR_NOMBRE, USR_PASSWO, USR_ACTIVO, USR_IDEBDD, USR_ADMINX, BDD_NOMBRE '
+          'USR_SERVID, USR_IDENTI, USR_NOMBRE, USR_PASSWO, USR_ACTIVO, USR_IDEBDI, USR_ADMINX, '
+          'BDD_NOMBRE, PAI_CODIGO '
         'FROM '
           'USUARIOS '
         'LEFT JOIN BASES_DATOS '
-          'ON USR_IDEBDD = BDD_IDENTI '
+          'ON USR_SERVID = BDD_SERVID AND USR_IDEBDI = BDD_IDENTI '
+        'LEFT JOIN PAISES '
+          'ON BDD_SERVID = PAI_SERVID AND BDD_IDEPAI = PAI_IDENTI '
         'WHERE '
+          'USR_SERVID = ${Config.servidorNro} AND '
           'UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsuario)})',
       );
     } catch (oError) {
@@ -92,7 +99,8 @@ class FirebirdAuthService implements AuthService {
 
     // BD inicial del usuario (TAREAS 2b): BDD_NOMBRE llega del LEFT JOIN a BASES_DATOS;
     // '' cuando no tiene una registrada (la app avisa "sin conexión a una BD").
-    final String sBdInicial = '${oFila['bdd_nombre'] ?? ''}'.trim();
+    final String sBdInicial   = '${oFila['bdd_nombre'] ?? ''}'.trim();
+    final String sPaisInicial = '${oFila['pai_codigo'] ?? ''}'.trim();
 
     // 6. Claims firmados
     final JwtClaims clClaims = JwtClaims(
@@ -105,7 +113,6 @@ class FirebirdAuthService implements AuthService {
     // 7. Tokens. El access firma los claims; el refresh se graba como sesión única del usuario en REFRESH_TOKENS (solo su hash). Si isql falla al grabar, FirebirdException sube hasta la ruta y se reporta como 500: es un problema de 
     //    infra, no de credenciales.
     final String sRefreshToken = await _nuevaSesion(oDb, clClaims.userId);
-
     return LoginResult(
       accessToken : jwt.issueAccessToken(clClaims),
       refreshToken: sRefreshToken,
@@ -114,6 +121,7 @@ class FirebirdAuthService implements AuthService {
       username    : clClaims.username,
       esAdmin     : clClaims.esAdmin,
       bdInicial   : sBdInicial,
+      sPaisInicial: sPaisInicial,
     );
 
   }
@@ -139,22 +147,24 @@ class FirebirdAuthService implements AuthService {
       TenantResolver.prefijoLocal(TenantResolver.rutaSeguridad(sTenant)),
     );
 
-    // 3. Buscar la sesión por el hash del token presentado. El JOIN re-valida
-    //    al usuario: si se borró, la sesión muere aquí.
+    // 3. Buscar la sesión por el hash del token presentado. El JOIN re-valida al usuario: si se borró, la sesión muere aquí.
     final String sTokenHash = await _hashToken(refreshToken);
     final List<Map<String, dynamic>> lstFilas;
     try {
       lstFilas = await oDb.query(
         'SELECT '
-          'RFT_EXPIRA, RFT_VIGENT, USR_IDENTI, USR_NOMBRE, USR_ACTIVO, USR_ADMINX, BDD_NOMBRE '
+          'RFT_SERVID, RFT_EXPIRA, RFT_VIGENT, USR_SERVID, USR_IDENTI, USR_NOMBRE, USR_ACTIVO, USR_ADMINX, '
+          'BDD_NOMBRE, PAI_CODIGO '
         'FROM '
           'REFRESH_TOKENS '
           'JOIN USUARIOS '
-            'ON RFT_IDEUSU = USR_IDENTI '
+            'ON RFT_SERVID = USR_SERVID AND RFT_IDEUSU = USR_IDENTI '
           'LEFT JOIN BASES_DATOS '
-            'ON USR_IDEBDD = BDD_IDENTI '
+            'ON USR_SERVID = BDD_SERVID AND USR_IDEBDI = BDD_IDENTI '
+          'LEFT JOIN PAISES '
+            'ON BDD_SERVID = PAI_SERVID AND BDD_IDEPAI = PAI_IDENTI '
         'WHERE '
-          'RFT_TOKENH = ${FirebirdService.escape(sTokenHash)}',
+          'RFT_SERVID = ${Config.servidorNro} AND RFT_TOKENH = ${FirebirdService.escape(sTokenHash)}',
       );
     } catch (_) {
       return null;
@@ -189,6 +199,7 @@ class FirebirdAuthService implements AuthService {
       username    : clClaims.username,
       esAdmin     : clClaims.esAdmin,
       bdInicial   : '${oFila['bdd_nombre'] ?? ''}'.trim(),
+      sPaisInicial: '${oFila['pai_codigo'] ?? ''}'.trim(),
     );
 
   }
@@ -218,7 +229,7 @@ class FirebirdAuthService implements AuthService {
     try {
       await oDb.execute(
         "UPDATE REFRESH_TOKENS SET RFT_VIGENT = 'F' "
-        'WHERE RFT_TOKENH = ${FirebirdService.escape(sTokenHash)}',
+        'WHERE RFT_SERVID = ${Config.servidorNro} AND RFT_TOKENH = ${FirebirdService.escape(sTokenHash)}',
       );
     } catch (_) {
       // Logout best-effort: un problema de BD no debe impedir salir.
@@ -232,11 +243,11 @@ class FirebirdAuthService implements AuthService {
     final String sToken     = _tokenAleatorio();
     final String sTokenHash = await _hashToken(sToken);
     await oDb.execute(
-      'DELETE FROM REFRESH_TOKENS WHERE RFT_IDEUSU = $nUserId',
+      'DELETE FROM REFRESH_TOKENS WHERE RFT_SERVID = ${Config.servidorNro} AND RFT_IDEUSU = $nUserId',
     );
     await oDb.execute(
-      'INSERT INTO REFRESH_TOKENS (RFT_IDEUSU, RFT_TOKENH, RFT_EXPIRA, RFT_VIGENT) '
-      'VALUES ($nUserId, ${FirebirdService.escape(sTokenHash)}, '
+      'INSERT INTO REFRESH_TOKENS (RFT_SERVID, RFT_IDEUSU, RFT_TOKENH, RFT_EXPIRA, RFT_VIGENT) '
+      'VALUES (${Config.servidorNro}, $nUserId, ${FirebirdService.escape(sTokenHash)}, '
       "DATEADD(${Config.refreshTokenDias} DAY TO CURRENT_TIMESTAMP), 'T')",
     );
     return sToken;

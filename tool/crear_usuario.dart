@@ -5,6 +5,7 @@ import 'package:api_server/config/config.dart';
 import 'package:api_server/db/firebird_service.dart';
 import 'package:api_server/infrastructure/password_hasher.dart';
 
+
 /// CLI: crea o actualiza un usuario en <TENANTS_ROOT>/<tenant>/seguridad.fdb.
 ///
 /// Uso:
@@ -60,10 +61,16 @@ Future<void> main(List<String> lstArgs) async {
     isqlPath: Config.isqlPath,
   );
 
-  // Verificar TENANT en la BD
-  final List<Map<String, dynamic>> lstTenant = await oDb.query('SELECT TEN_IDENTI, TEN_NOMBRE FROM TENANT');
-  if (lstTenant.isEmpty) _error('La BD del tenant "$sTenantValido" no tiene fila en TENANT');
+  // Verificar TENANT en la BD (esquema 2026-12: PK (TEN_SERVID,TEN_IDENTI)).
+  final List<Map<String, dynamic>> lstTenant = await oDb.query(
+    'SELECT TEN_SERVID, TEN_IDENTI, TEN_NOMBRE FROM TENANT '
+    'WHERE TEN_SERVID = ${Config.servidorNro}',
+  );
+
+  if (lstTenant.isEmpty) _error('La BD del tenant "$sTenantValido" no tiene fila en TENANT para SERVID=${Config.servidorNro}');
+
   final String sTenantEnBDD = (lstTenant.first['ten_nombre'] as String?) ?? '';
+
   if (sTenantEnBDD.toLowerCase() != sTenantValido) {
     _error('El TENANT en la BD dice "$sTenantEnBDD" pero se pidió "$sTenantValido"');
   }
@@ -71,19 +78,22 @@ Future<void> main(List<String> lstArgs) async {
   // Resolver BDD_IDENTI (con o sin .fdb)
   final String sNombreBDD = sBaseDatos.toLowerCase().endsWith('.fdb') ? sBaseDatos : '$sBaseDatos.fdb';
   final List<Map<String, dynamic>> lstBDD = await oDb.query(
-    'SELECT BDD_IDENTI, BDD_NOMBRE, BDD_ACTIVA FROM BASES_DATOS '
-    'WHERE UPPER(BDD_NOMBRE) = UPPER(${FirebirdService.escape(sNombreBDD)})',
+    'SELECT BDD_SERVID, BDD_IDENTI, BDD_NOMBRE, BDD_ACTIVA FROM BASES_DATOS '
+    'WHERE BDD_SERVID = ${Config.servidorNro} '
+    'AND UPPER(BDD_NOMBRE) = UPPER(${FirebirdService.escape(sNombreBDD)})',
   );
+
   if (lstBDD.isEmpty) {
     _error('No existe BASES_DATOS con nombre "$sNombreBDD" en el tenant "$sTenantValido"');
   }
   final int iBDDIdentificador = (lstBDD.first['bdd_identi'] as num).toInt();
   final String sBDDActiva     = (lstBDD.first['bdd_activa'] as String?) ?? '';
   if (sBDDActiva != 'T') _error('La base "$sNombreBDD" está INACTIVA (BDD_ACTIVA=$sBDDActiva)');
-
-  // ¿Existe el usuario?
+  // ¿Existe el usuario? Esquema 2026-12: WHERE por (USR_SERVID, USR_NOMBRE).
   final List<Map<String, dynamic>> lstUsu = await oDb.query(
-    'SELECT USR_IDENTI FROM USUARIOS WHERE UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
+    'SELECT USR_SERVID, USR_IDENTI FROM USUARIOS '
+    'WHERE USR_SERVID = ${Config.servidorNro} '
+    'AND UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
   );
   final bool bExiste = lstUsu.isNotEmpty;
   if (sMode == 'insert' && bExiste)  _error('El usuario "$sUsername" ya existe (mode=insert)');
@@ -102,15 +112,18 @@ Future<void> main(List<String> lstArgs) async {
       'USR_PASSWO = ${FirebirdService.escape(sHash)}, '
       'USR_EMAILX = ${FirebirdService.escape(sEmail)}, '
       'USR_ACTIVO = \'T\', '
-      'USR_IDEBDD = $iBDDIdentificador, '
+      'USR_IDEBDI = $iBDDIdentificador, '
       'USR_ADMINX = \'$sAdmin\' '
-      'WHERE USR_IDENTI = $iUsrIdentificador',
+      'WHERE USR_SERVID = ${Config.servidorNro} AND USR_IDENTI = $iUsrIdentificador',
     );
-    _ok('usuario $sUsername (id=$iUsrIdentificador, base=$sNombreBDD, admin=$sAdmin) → UPDATE');
+    _ok('usuario $sUsername (id=$iUsrIdentificador, base=$sNombreBDD, admin=$sAdmin) -> UPDATE');
   } else {
+    // Esquema 2026-12: PK (USR_SERVID,USR_IDENTI). USR_IDENTI lo asigna
+    // el trigger; USR_SERVID NO tiene trigger, hay que darlo explícito.
     await oDb.execute(
-      'INSERT INTO USUARIOS (USR_NOMBRE, USR_PASSWO, USR_EMAILX, USR_ACTIVO, USR_IDEBDD, USR_ADMINX) '
+      'INSERT INTO USUARIOS (USR_SERVID, USR_NOMBRE, USR_PASSWO, USR_EMAILX, USR_ACTIVO, USR_IDEBDI, USR_ADMINX) '
       'VALUES ('
+      '${Config.servidorNro}, '
       '${FirebirdService.escape(sUsername)}, '
       '${FirebirdService.escape(sHash)}, '
       '${FirebirdService.escape(sEmail)}, '
@@ -120,12 +133,15 @@ Future<void> main(List<String> lstArgs) async {
       ')',
     );
     final List<Map<String, dynamic>> lstNuevo = await oDb.query(
-      'SELECT USR_IDENTI FROM USUARIOS WHERE UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
+      'SELECT USR_SERVID, USR_IDENTI FROM USUARIOS '
+      'WHERE USR_SERVID = ${Config.servidorNro} '
+      'AND UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
     );
     final int iUsrIdentificador = lstNuevo.isEmpty ? 0 : (lstNuevo.first['usr_identi'] as num).toInt();
-    _ok('usuario $sUsername (id=$iUsrIdentificador, base=$sNombreBDD, admin=$sAdmin) → INSERT');
+    _ok('usuario $sUsername (id=$iUsrIdentificador, base=$sNombreBDD, admin=$sAdmin) -> INSERT');
   }
 }
+
 
 Map<String, dynamic> _parsearArgumentos(List<String> lstArgs) {
   final Map<String, dynamic> oResultado = <String, dynamic>{};
@@ -143,6 +159,7 @@ Map<String, dynamic> _parsearArgumentos(List<String> lstArgs) {
   }
   return oResultado;
 }
+
 
 Never _error(String sMensaje) {
   stderr.writeln('ERR  $sMensaje');

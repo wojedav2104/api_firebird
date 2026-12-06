@@ -37,6 +37,7 @@ class AuthRoutes {
         'username':     res.username,
         'esAdmin':      res.esAdmin,
         'bdInicial':    res.bdInicial,
+        'paisInicial':  res.sPaisInicial,
       });
     } on FirebirdException {
       return _error(500, 'Error de base de datos');
@@ -67,6 +68,7 @@ class AuthRoutes {
         'username':     res.username,
         'esAdmin':      res.esAdmin,
         'bdInicial':    res.bdInicial,
+        'paisInicial':  res.sPaisInicial,
       });
     } on FirebirdException {
       return _error(500, 'Error de base de datos');

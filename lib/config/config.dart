@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 
@@ -53,4 +54,49 @@ class Config {
   static int get refreshTokenDias =>
       int.tryParse(Platform.environment['REFRESH_TOKEN_DIAS'] ?? '') ?? 30;
 
+  /// Caché del servidorNro (se lee una sola vez del archivo JSON).
+  static int? _servidorNroCache;
+
+  /// Número de servidor único de esta instalación. Se lee de SERVIDOR_CFG
+  /// (default: /var/lib/firebird/vs_conta/modelos/config.json) con la
+  /// clave "ServidorNro". Se cachea en el primer acceso. Si el archivo
+  /// falta, no es JSON, no es un objeto, o "ServidorNro" no es un entero
+  /// >= 1, la primera llamada lanza StateError y la operación que la invocó
+  /// falla con mensaje claro (fallar rápido, no silencioso).
+  static int get servidorNro {
+    final int? iCache = _servidorNroCache;
+    if (iCache != null) return iCache;
+
+    final String sRuta = Platform.environment['SERVIDOR_CFG'] ??
+        '/var/lib/firebird/vs_conta/modelos/config.json';
+
+    final File oArchivo = File(sRuta);
+    if (!oArchivo.existsSync()) {
+      throw StateError('config.json no encontrado en $sRuta');
+    }
+
+    final dynamic oJson;
+    try {
+      oJson = jsonDecode(oArchivo.readAsStringSync());
+    } on FormatException catch (oError) {
+      throw StateError('config.json inválido en $sRuta: ${oError.message}');
+    }
+
+    if (oJson is! Map) {
+      throw StateError('config.json en $sRuta: la raíz debe ser un objeto JSON');
+    }
+
+    final dynamic oValor = oJson['ServidorNro'];
+    if (oValor is! int || oValor < 1) {
+      throw StateError(
+        'config.json en $sRuta: "ServidorNro" debe ser un entero >= 1 '
+        '(recibido: ${oValor.runtimeType} $oValor)',
+      );
+    }
+
+    _servidorNroCache = oValor;
+    return oValor;
+  }
+
 }
+
