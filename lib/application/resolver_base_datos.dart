@@ -5,66 +5,33 @@ import 'package:api_server/config/config.dart';
 import 'package:api_server/db/firebird_service.dart';
 import 'package:api_server/infrastructure/jwt_service.dart';
 
-
-/// Middleware que valida el header X-BaseDatos contra PERMISOS_BD.
-/// Debe ir DESPUÉS de autenticarJwt (necesita req.context['claims']).
+/// Middleware que valida el header X-BaseDatos contra PERMISOS_BD. Debe ir DESPUÉS de autenticarJwt (necesita req.context['claims']). Solo actúa sobre las rutas que empiezan con un prefijo de lstRutasConBD.
 ///
-/// Solo se aplica a las rutas cuyo prefijo esté en lstRutasConBD
-/// (ej: ['api/conta']); las demás pasan sin tocar.
-///
-/// Inyecta en el context:
-///   - 'bdPath'   : '127.0.0.1:$TENANTS_ROOT/$tenant/$baseDatos'
-///   - 'bdNivel'  : 1 (lectura+escritura) | 2 (solo lectura)
-///   - 'bdNombre' : el nombre tal cual vino (ej: 'comedor.fdb')
-///
-/// Respuestas de error:
-///   - 400 si falta X-BaseDatos o el nombre no cumple el regex
-///   - 401 si no hay claims (no debería: autenticarJwt ya filtró)
-///   - 403 si no hay fila en PERMISOS_BD, o PBD_CONECT='F', o nivel 2
-///         con método distinto de GET
-///   - 500 si falla Firebird al consultar PERMISOS_BD
+/// Inyecta en context: 'bdPath', 'bdNivel' (1=lectura+escritura, 2=solo lectura), 'bdNombre'.
+/// Errores: 400 (header faltante o inválido), 403 (sin permiso / nivel 2 en escritura), 500 (fallo BD).
 Middleware resolverBaseDatos({required List<String> lstRutasConBD}) {
   return (Handler innerHandler) {
     return (Request req) async {
 
-      // ¿La ruta requiere BD? (exacto o prefijo de carpeta)
-      final bool bEsRutaConBD = lstRutasConBD.any(
-        (String sPrefijo) =>
-            req.url.path == sPrefijo ||
-            req.url.path.startsWith('$sPrefijo/'),
-      );
-      if (!bEsRutaConBD) return innerHandler(req);
+      final bool bAplica = lstRutasConBD.any((String s) =>
+          req.url.path == s || req.url.path.startsWith('$s/'));
+      if (!bAplica) return innerHandler(req);
 
       final JwtClaims? oClaims = req.context['claims'] as JwtClaims?;
-      if (oClaims == null) {
-        return Response(401,
-            body: jsonEncode(<String, dynamic>{'error': 'No autenticado'}),
-            headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
-      }
+      if (oClaims == null) return _error(401, 'No autenticado');
 
-      // 1. Header X-BaseDatos obligatorio
       final String sBaseDatos = (req.headers['x-basedatos'] ?? '').trim();
-      if (sBaseDatos.isEmpty) {
-        return Response(400,
-            body: jsonEncode(<String, dynamic>{'error': 'Falta el header X-BaseDatos'}),
-            headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
-      }
-
-      // 2. Validar nombre (anti path traversal)
+      if (sBaseDatos.isEmpty) return _error(400, 'Falta el header X-BaseDatos');
       if (!RegExp(r'^[a-zA-Z0-9_\-]+\.fdb$').hasMatch(sBaseDatos)) {
-        return Response(400,
-            body: jsonEncode(<String, dynamic>{'error': 'Nombre de Base de Datos inválido'}),
-            headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
+        return _error(400, 'Nombre de Base de Datos inválido');
       }
 
-      // 3. Consultar PERMISOS_BD en el seguridad.fdb del tenant
       final FirebirdService oDbSeg = FirebirdService(
         databasePath: TenantResolver.prefijoLocal(
-          TenantResolver.rutaSeguridad(oClaims.tenant),
-        ),
-        user: Config.fbUser,
-        password: Config.fbPassword,
-        isqlPath: Config.isqlPath,
+          TenantResolver.rutaSeguridad(oClaims.tenant)),
+        user     : Config.fbUser,
+        password : Config.fbPassword,
+        isqlPath : Config.isqlPath,
       );
 
       final List<Map<String, dynamic>> lstPerm;
@@ -80,50 +47,27 @@ Middleware resolverBaseDatos({required List<String> lstRutasConBD}) {
           ')',
         );
       } on FirebirdException {
-        return Response(500,
-            body: jsonEncode(<String, dynamic>{'error': 'Error de BD al validar permisos'}),
-            headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
+        return _error(500, 'Error de BD al validar permisos');
       }
 
-      if (lstPerm.isEmpty) {
-        return Response(403,
-            body: jsonEncode(<String, dynamic>{
-              'error': 'Sin permiso para acceder a esta base de datos',
-            }),
-            headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
-      }
-
-      final int iNivel = (lstPerm.first['pbd_nivelx'] as num).toInt();
+      if (lstPerm.isEmpty) return _error(403, 'Sin permiso para esta base de datos');
+      final int iNivel     = (lstPerm.first['pbd_nivelx'] as num).toInt();
       final String sConect = (lstPerm.first['pbd_conect'] as String?) ?? 'F';
+      if (sConect != 'T') return _error(403, 'Acceso deshabilitado a esta base de datos');
+      if (iNivel != 1 && iNivel != 2) return _error(403, 'Nivel de acceso inválido');
+      if (iNivel == 2 && req.method != 'GET') return _error(403, 'Solo lectura en esta base de datos');
 
-      if (sConect != 'T') {
-        return Response(403,
-            body: jsonEncode(<String, dynamic>{
-              'error': 'Acceso deshabilitado a esta base de datos',
-            }),
-            headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
-      }
-      if (iNivel < 1 || iNivel > 2) {
-        return Response(403,
-            body: jsonEncode(<String, dynamic>{'error': 'Nivel de acceso inválido'}),
-            headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
-      }
-      if (iNivel == 2 && req.method != 'GET') {
-        return Response(403,
-            body: jsonEncode(<String, dynamic>{
-              'error': 'Solo lectura en esta base de datos',
-            }),
-            headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
-      }
-
-      // 4. Inyectar contexto y seguir
-      final String sBdPath = '127.0.0.1:${Config.tenantsRoot}/${oClaims.tenant}/$sBaseDatos';
       return innerHandler(req.change(context: <String, Object>{
         ...req.context,
-        'bdPath'  : sBdPath,
+        'bdPath'  : '127.0.0.1:${Config.tenantsRoot}/${oClaims.tenant}/$sBaseDatos',
         'bdNivel' : iNivel,
         'bdNombre': sBaseDatos,
       }));
     };
   };
 }
+
+Response _error(int s, String m) => Response(s,
+    body    : jsonEncode(<String, dynamic>{'error': m}),
+    headers : <String, String>{'Content-Type': 'application/json; charset=utf-8'});
+

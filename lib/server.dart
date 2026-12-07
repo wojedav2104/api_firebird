@@ -8,11 +8,14 @@ import 'package:shelf_cors_headers/shelf_cors_headers.dart';
 
 import 'application/auth_middleware.dart';
 import 'application/firebird_auth_service.dart';
+import 'application/resolver_base_datos.dart';
 import 'config/config.dart';
 import 'db/firebird_service.dart';
 import 'infrastructure/jwt_service.dart';
 import 'infrastructure/password_hasher.dart';
 import 'routes/auth_routes.dart';
+import 'routes/conta_routes.dart';
+
 
 class ApiServer {
 
@@ -31,8 +34,10 @@ class ApiServer {
     );
 
     final authRoutes   = AuthRoutes(authService).router;
+    final contaRoutes  = ContaRoutes().router;
 
     // 4. Router principal
+
     final router = Router()
       ..get('/api/health', (Request _) => Response.ok(
             '{"status":"ok"}',
@@ -53,7 +58,8 @@ class ApiServer {
         );
       })
 
-      ..mount('/', authRoutes.call);
+      ..mount('/', authRoutes.call)
+      ..mount('/', contaRoutes.call);
 
     // 5. Pipeline con middlewares en orden: logRequests → CORS → autenticación (JWT) → tenant → handler
     //    La autenticación va DESPUÉS de CORS a propósito: el preflight OPTIONS que manda el navegador antes de cada petición lo responde corsHeaders y nunca llega a exigir token.
@@ -63,7 +69,7 @@ class ApiServer {
           headers: {
             ACCESS_CONTROL_ALLOW_ORIGIN: '*',
             ACCESS_CONTROL_ALLOW_METHODS: 'GET, POST, PUT, DELETE, OPTIONS',
-            ACCESS_CONTROL_ALLOW_HEADERS: 'Content-Type, X-Empresa, Authorization',
+            ACCESS_CONTROL_ALLOW_HEADERS: 'Content-Type, Authorization, X-BaseDatos',
           },
         ))
         .addMiddleware(autenticarJwt(
@@ -71,9 +77,9 @@ class ApiServer {
           // refresh y logout son públicas por diseño: se llaman justo cuando el access token ya expiró (refresh) o al descartar la sesión (logout, con el refresh token en el body).
           lstRutasPublicas: ['/api/auth/login', '/api/auth/refresh', '/api/auth/logout', '/api/health'],
         ))
+        .addMiddleware(resolverBaseDatos(lstRutasConBD: ['api/conta']))
         .addMiddleware(_tenantMiddleware())
         .addHandler(router.call);
-
     // 6. Servir
     final server = await shelf_io.serve(
       handler,
@@ -84,13 +90,11 @@ class ApiServer {
     return server;
   }
 
-  /// Middleware que logea el tenant en cada request.
+  /// Middleware que logea el tenant (desde los claims del JWT, ya verificados) en cada request. El header X-Empresa quedó obsoleto: el tenant viaja firmado en el token.
   Middleware _tenantMiddleware() {
     return (inner) => (Request req) async {
-          final empresa = req.headers['X-Empresa'];
-          if (empresa != null && empresa.isNotEmpty) {
-            print('[TENANT] $empresa  ${req.method} ${req.requestedUri.path}');
-          }
+          final JwtClaims? cl = req.context['claims'] as JwtClaims?;
+          if (cl != null) print('[TENANT] ${cl.tenant}  ${req.method} ${req.requestedUri.path}');
           return inner(req);
         };
   }

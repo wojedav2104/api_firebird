@@ -65,11 +65,15 @@ class FirebirdService {
       },
     );
 
-    process.stdin.write(script);
+    // Latin-1 para el stdin: las columnas de texto son ISO8859_1 (D_NOMBRE_060, D_NOMBRE_030, etc). Si enviamos UTF-8, 'España' viaja como 0xC3 0xB1 (2 bytes) y Firebird, al interpretarlos como Latin-1, guarda dos chars 'Ã±' en lugar 
+    // de 'ñ'. Latin-1 mapea 1:1 con la columna. Límite conocido: caracteres fuera de Latin-1 (emoji, chino, €) fallan al codificar; para este dominio (español) no aplica.
+    process.stdin.add(latin1.encode(script));
     await process.stdin.close();
 
-    final stdoutF = process.stdout.transform(utf8.decoder).join();
-    final stderrF = process.stderr.transform(utf8.decoder).join();
+    // Latin-1 en vez de UTF-8: los dominios *_NOMBRE_* y *_CODIGO_* son ISO8859_1 en Firebird y devuelven 'Perú', 'Ñandú', etc. como bytes 0xFA, 0xD1 que no son UTF-8 válidos y hacían lanzar FormatException al decoder. 
+    // Latin-1 mapea 1:1 cada byte 0-255, nunca falla. El envío (stdin) sigue en UTF-8 por ahora; si en el futuro se insertan caracteres fuera de Latin-1 habrá que revisar ambos lados.
+    final stdoutF = process.stdout.transform(latin1.decoder).join();
+    final stderrF = process.stderr.transform(latin1.decoder).join();
 
     String stdout, stderr;
     int exitCode;
@@ -121,6 +125,8 @@ class FirebirdService {
 
   dynamic _parseValue(String value) {
     if (value == '<null>' || value == 'NULL' || value.isEmpty) return null;
+    // Ceros a la izquierda: son códigos, teléfonos, RUCs o cuentas, NO números. Ej: '021500400' (teléfono) y '01' (código de departamento) deben seguir siendo string. Solo los números sin padding se convierten (IDs, importes).
+    if (value.length > 1 && value[0] == '0') return value;
     final n = num.tryParse(value);
     if (n != null) return n;
     return value;
