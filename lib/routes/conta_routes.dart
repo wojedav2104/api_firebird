@@ -27,7 +27,8 @@ class ContaRoutes {
   Future<Response> _listarPaises(Request req)        => _listarCatalogo(req, vista: 'V_CONTA_ABM_PAISES',        servidor: 'PAI_SERVID', id: 'PAI_IDENTI', codigo: 'PAI_CODIGO', nombre: 'PAI_NOMBRE', etiqueta: 'PAI_CNPAIS');
   Future<Response> _listarDepartamentos(Request req) => _listarCatalogo(req, vista: 'V_CONTA_ABM_DEPARTAMENTOS', servidor: 'DEP_SERVID', id: 'DEP_IDENTI', codigo: 'DEP_CODIGO', nombre: 'DEP_NOMBRE', etiqueta: 'DEP_CNDEPA');
   Future<Response> _listarDistritos(Request req)     => _listarCatalogo(req, vista: 'V_CONTA_ABM_DISTRITOS',     servidor: 'DIS_SERVID', id: 'DIS_IDENTI', codigo: 'DIS_CODIGO', nombre: 'DIS_NOMBRE', etiqueta: 'DIS_CNDIST');
-  Future<Response> _listarLocalidades(Request req)   => _listarCatalogo(req, vista: 'V_CONTA_ABM_LOCALIDADES',   servidor: 'LOC_SERVID', id: 'LOC_IDENTI', codigo: 'LOC_CODIGO', nombre: 'LOC_NOMBRE', etiqueta: 'LOC_CNLOCA');
+  Future<Response> _listarLocalidades(Request req)   => _listarCatalogo(req, vista: 'V_CONTA_ABM_LOCALIDADES',   servidor: 'LOC_SERVID', id: 'LOC_IDENTI', codigo: 'LOC_CODIGO', nombre: 'LOC_NOMBRE', etiqueta: 'LOC_CNLOCA', 
+                    listExtras: const <MapEntry<String, String>>[MapEntry<String, String>('departamento', 'LOC_CNDEPA')]);  
   Future<Response> _listarMonedas(Request req)       => _listarCatalogo(req, vista: 'V_CONTA_ABM_MONEDAS',       servidor: 'MON_SERVID', id: 'MON_IDENTI', codigo: 'MON_CODIGO', nombre: 'MON_NOMBRE', etiqueta: 'MON_CNMONE');
 
   Future<Response> _listarCatalogo(Request req, {
@@ -37,12 +38,14 @@ class ContaRoutes {
     required String codigo,
     required String nombre,
     required String etiqueta,
+    List<MapEntry<String, String>> listExtras = const <MapEntry<String, String>>[],
   }) async {
     final String sBdPath = req.context['bdPath'] as String;
     final FirebirdService oDb = FirebirdService(databasePath: sBdPath, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    final String sColumnasExtra = listExtras.isEmpty ? '' : ', ${listExtras.map((MapEntry<String, String> e) => e.value).join(', ')}';
     try {
       final List<Map<String, dynamic>> lst = await oDb.query(
-        'SELECT $servidor, $id, $codigo, $nombre, $etiqueta FROM $vista WHERE $servidor = ${Config.servidorNro} ORDER BY $nombre',
+        'SELECT $servidor, $id, $codigo, $nombre, $etiqueta$sColumnasExtra FROM $vista WHERE $servidor = ${Config.servidorNro} ORDER BY $nombre',
       );
       return _json(lst.map((Map<String, dynamic> o) => <String, dynamic>{
         'servidor' : o[servidor.toLowerCase()],
@@ -50,6 +53,7 @@ class ContaRoutes {
         'codigo'   : (o[codigo.toLowerCase()]   ?? '').toString().trim(),
         'nombre'   : (o[nombre.toLowerCase()]   ?? '').toString(),
         'etiqueta' : (o[etiqueta.toLowerCase()] ?? '').toString(),
+        for (final MapEntry<String, String> e in listExtras) e.key: (o[e.value.toLowerCase()] ?? '').toString(),
       }).toList());
     } on FirebirdException catch (oError) {
       return _error(500, 'Error de BD: $oError');
@@ -64,10 +68,12 @@ class ContaRoutes {
     try {
       final List<Map<String, dynamic>> lst = await oDb.query(
         'SELECT '
-          'EMP_SERVID, EMP_IDENTI, EMP_NOMBRE, EMP_APEPRO, EMP_NOMPRO, EMP_RAMOXX, EMP_DIRECC, EMP_TELEFO, '
-          'EMP_IDEPAI, EMP_CODPAI, EMP_NOMPAI, EMP_CNPAIS, EMP_IDELOC, EMP_CODLOC, EMP_NOMLOC, EMP_CNLOCA, '
-          'EMP_EMAILX, EMP_NROIDE, EMP_EJECON, EMP_FACELE, EMP_CUAIVA, EMP_CUAIRE, EMP_PAGIRP '
-        'FROM V_CONTA_ABM_EMPRESA WHERE EMP_SERVID = ${Config.servidorNro}',
+          'EMP_SERVID, EMP_IDENTI, EMP_NOMBRE, EMP_APEPRO, EMP_NOMPRO, EMP_RAMOXX, EMP_DIRECC, EMP_TELEFO, EMP_IDEPAI, EMP_CODPAI, EMP_NOMPAI, EMP_CNPAIS, EMP_IDELOC, EMP_CODLOC, EMP_NOMLOC, EMP_CNLOCA, EMP_CNDEPA, EMP_EMAILX, '
+          'EMP_NROIDE, EMP_EJECON, EMP_FACELE, EMP_CUAIVA, EMP_CUAIRE, EMP_PAGIRP '
+        'FROM '
+          'V_CONTA_ABM_EMPRESA '
+        'WHERE '
+          'EMP_SERVID = ${Config.servidorNro}',
       );
       return _json(lst.map(_empresaDesdeFila).toList());
     } on FirebirdException catch (oError) {
@@ -94,6 +100,7 @@ class ContaRoutes {
       'localidadCodigo'        : (o['emp_codloc'] ?? '').toString().trim(),
       'localidadNombre'        : (o['emp_nomloc'] ?? '').toString(),
       'localidadEtiqueta'      : (o['emp_cnloca'] ?? '').toString(),
+      'departamento'           : (o['emp_cndepa'] ?? '').toString(),
       'email'                  : (o['emp_emailx'] ?? '').toString(),
       'ruc'                    : (o['emp_nroide'] ?? '').toString(),
       'ejercicio'              : o['emp_ejecon'],
