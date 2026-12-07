@@ -120,6 +120,9 @@ class ContaRoutes {
     final String sRuc    = (oBody['ruc']    as String?)?.trim() ?? '';
     if (sNombre.isEmpty) return _error(400, 'Nombre es obligatorio');
     if (sRuc.isEmpty)    return _error(400, 'RUC es obligatorio');
+    final String sTelefono = (oBody['telefono'] as String?)?.trim() ?? '';
+
+    if (sTelefono.length > 15) return _error(400, 'Teléfono demasiado largo (máximo 15 caracteres)');
 
     final int iPais      = _toInt(oBody['pais']);
     final int iLocalidad = _toInt(oBody['localidad']);
@@ -144,7 +147,7 @@ class ContaRoutes {
           '${FirebirdService.escape(oBody['nombres']   ?? '')}, '
           '${FirebirdService.escape(oBody['ramo']      ?? '')}, '
           '${FirebirdService.escape(oBody['direccion'] ?? '')}, '
-          '${FirebirdService.escape(oBody['telefono']  ?? '')}, '
+          '${FirebirdService.escape(sTelefono)}, '
           '$iPais, $iLocalidad, '
           '${FirebirdService.escape(oBody['email'] ?? '')}, '
           '${FirebirdService.escape(sRuc)}, '
@@ -189,8 +192,9 @@ class ContaRoutes {
     switch ((v ?? '').toString().toUpperCase()) { case 'GEN': return 1; case 'SIM': return 2; case 'RES': return 3; case 'NPG': return 4; default: return 1; }
   }
 
-  /// 'T'/'F' → 'SI'/'NO'.
-  String _siNo(dynamic v) => (v == 'T') ? 'SI' : 'NO';
+  /// 'T'/'F' → 'S'/'N'. El frontend usa ClaseSiNo.listValores = ['S','N'] como valores internos de los dropdowns. Si el backend devolviera 'SI'/'NO', el dropdown no encontraría la opción al cargar y se vería en blanco.
+  /// _siNoToTF ya acepta 'S'/'N'/'SI'/'NO'/'T'/'F'/'1'/'0' al grabar, así que este cambio solo afecta la lectura.
+  String _siNo(dynamic v) => (v == 'T') ? 'S' : 'N';
 
   /// 1..3 → 'GEN'/'SIM'/'NPG'.
   String _codigoIva(dynamic v) {
