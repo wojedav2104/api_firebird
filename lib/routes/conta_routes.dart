@@ -18,6 +18,12 @@ class ContaRoutes {
     r.get('/api/conta/empresa',       _listarEmpresa);
     r.post('/api/conta/empresa',      _grabarEmpresa);
     r.delete('/api/conta/empresa',    _borrarEmpresa);
+    r.get('/api/conta/sucursales',    _listarSucursales);
+    r.post('/api/conta/sucursales',   _grabarSucursal);
+    r.delete('/api/conta/sucursales/<servid|[0-9]+>/<identi|[0-9]+>', _borrarSucursal);
+    r.get('/api/conta/configuracion',    _listarConfiguracion);
+    r.post('/api/conta/configuracion',   _grabarConfiguracion);
+    r.delete('/api/conta/configuracion', _borrarConfiguracion);
     return r;
   }
 
@@ -171,6 +177,180 @@ class ContaRoutes {
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
       await oDb.execute('DELETE FROM EMPRESA WHERE EMP_SERVID = ${Config.servidorNro}');
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  // ── SUCURSALES (multi-registro, PK compuesta) ────────────────────────
+
+  Future<Response> _listarSucursales(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lst = await oDb.query(
+        'SELECT SUC_SERVID, SUC_IDENTI, SUC_CODIGO, SUC_NOMBRE, SUC_CNSUCU, SUC_DIRECC, SUC_TELEFO, '
+        'SUC_IDELOC, SUC_CODLOC, SUC_NOMLOC, SUC_CNLOCA, SUC_CNDEPA '
+        'FROM V_CONTA_ABM_SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} ORDER BY SUC_CODIGO',
+      );
+      return _json(lst.map(_sucursalDesdeFila).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Map<String, dynamic> _sucursalDesdeFila(Map<String, dynamic> o) {
+    return <String, dynamic>{
+      'servidor'         : o['suc_servid'],
+      'identificador'    : o['suc_identi'],
+      'codigo'           : (o['suc_codigo']  ?? '').toString().trim(),
+      'nombre'           : (o['suc_nombre']  ?? '').toString(),
+      'etiqueta'         : (o['suc_cnsucu']  ?? '').toString(),
+      'direccion'        : (o['suc_direcc']  ?? '').toString(),
+      'telefono'         : (o['suc_telefo']  ?? '').toString(),
+      'localidad'        : o['suc_ideloc'],
+      'localidadCodigo'  : (o['suc_codloc']  ?? '').toString().trim(),
+      'localidadNombre'  : (o['suc_nomloc']  ?? '').toString(),
+      'localidadEtiqueta': (o['suc_cnloca']  ?? '').toString(),
+      'departamento'     : (o['suc_cndepa']  ?? '').toString(),
+    };
+  }
+
+  Future<Response> _grabarSucursal(Request req) async {
+    final Map<String, dynamic> oBody;
+    try {
+      oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      return _error(400, 'JSON inválido');
+    }
+
+    final String sCodigo = (oBody['codigo'] as String?)?.trim() ?? '';
+    final String sNombre = (oBody['nombre'] as String?)?.trim() ?? '';
+    if (sCodigo.isEmpty) return _error(400, 'Código es obligatorio');
+    if (sNombre.isEmpty) return _error(400, 'Nombre es obligatorio');
+    if (sCodigo.length > 4) return _error(400, 'Código demasiado largo (máximo 4 caracteres)');
+
+    final int iLocalidad = _toInt(oBody['localidad']);
+    if (iLocalidad <= 0) return _error(400, 'Localidad es obligatoria');
+
+    final String sDireccion = (oBody['direccion'] as String?)?.trim() ?? '';
+    final String sTelefono  = (oBody['telefono']  as String?)?.trim() ?? '';
+    if (sDireccion.length > 60) return _error(400, 'Dirección demasiado larga (máximo 60 caracteres)');
+    if (sTelefono.length  > 15) return _error(400, 'Teléfono demasiado largo (máximo 15 caracteres)');
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute(
+        'EXECUTE PROCEDURE SP_CONTA_GRABAR_SUCURSAL('
+          '${Config.servidorNro}, $iIdentificador, '
+          '${FirebirdService.escape(sCodigo)}, '
+          '${FirebirdService.escape(sNombre)}, '
+          '${FirebirdService.escape(sDireccion)}, '
+          '${FirebirdService.escape(sTelefono)}, '
+          '$iLocalidad)',
+      );
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Future<Response> _borrarSucursal(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute('DELETE FROM SUCURSALES WHERE SUC_SERVID = $iServidor AND SUC_IDENTI = $iIdenti');
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  // ── CONFIGURACIÓN (registro único, CON_IDENTI forzado a 1 por BIU) ────
+
+  Future<Response> _listarConfiguracion(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lst = await oDb.query(
+        'SELECT CON_SERVID, CON_IDENTI, CON_IDESUC, CON_CODSUC, CON_NOMSUC, CON_CNSUCU, CON_CARMAR, CON_HORBAC, CON_CANBAC '
+        'FROM V_CONTA_ABM_CONFIGURACION WHERE CON_SERVID = ${Config.servidorNro}',
+      );
+      return _json(lst.map(_configuracionDesdeFila).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Map<String, dynamic> _configuracionDesdeFila(Map<String, dynamic> o) {
+    return <String, dynamic>{
+      'servidor'         : o['con_servid'],
+      'identificador'    : o['con_identi'],
+      'sucursal'         : o['con_idesuc'],
+      'sucursalCodigo'   : (o['con_codsuc']  ?? '').toString().trim(),
+      'sucursalNombre'   : (o['con_nomsuc']  ?? '').toString(),
+      'sucursalEtiqueta' : (o['con_cnsucu']  ?? '').toString(),
+      'carpetaMarangatu' : (o['con_carmar']  ?? '').toString(),
+      'horaBackup'       : _soloHoraMm(o['con_horbac']),
+      'cantidadBackups'  : o['con_canbac'],
+    };
+  }
+
+  /// TIME de Firebird ('22:30:00.0000' o '22:30:00') → 'HH:MM'.
+  String _soloHoraMm(dynamic v) {
+    final String s = (v ?? '').toString().trim();
+    if (s.isEmpty) return '';
+    final List<String> parts = s.split(':');
+    if (parts.length >= 2) return '${parts[0]}:${parts[1]}';
+    return s;
+  }
+
+  Future<Response> _grabarConfiguracion(Request req) async {
+    final Map<String, dynamic> oBody;
+    try {
+      oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      return _error(400, 'JSON inválido');
+    }
+
+    final int iSucursal = _toInt(oBody['sucursal']);
+    if (iSucursal <= 0) return _error(400, 'Sucursal es obligatoria');
+
+    final String sHora = (oBody['horaBackup'] as String?)?.trim() ?? '';
+    if (sHora.isEmpty) return _error(400, 'Hora de backup es obligatoria');
+    if (!RegExp(r'^\d{2}:\d{2}$').hasMatch(sHora)) return _error(400, 'Formato de hora inválido (HH:MM)');
+
+    final int iCantidad = _toInt(oBody['cantidadBackups']);
+    if (iCantidad < 1 || iCantidad > 100) return _error(400, 'Cantidad de backups debe estar entre 1 y 100');
+
+    final String sCarpeta = (oBody['carpetaMarangatu'] as String?)?.trim() ?? '';
+    if (sCarpeta.length > 100) return _error(400, 'Carpeta demasiado larga (máximo 100 caracteres)');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute(
+        'EXECUTE PROCEDURE SP_CONTA_GRABAR_CONFIGURACION('
+          '${Config.servidorNro}, 1, '
+          '$iSucursal, '
+          '${FirebirdService.escape(sCarpeta)}, '
+          "CAST('$sHora:00' AS TIME), "
+          '$iCantidad)',
+      );
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Future<Response> _borrarConfiguracion(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute('DELETE FROM CONFIGURACION WHERE CON_SERVID = ${Config.servidorNro}');
       return _json(null);
     } on FirebirdException catch (oError) {
       return _error(500, 'Error de BD: $oError');
