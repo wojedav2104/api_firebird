@@ -35,7 +35,7 @@ Future<void> main(List<String> lstArgs) async {
   final String sEmail     = (oArgs['email']     as String?)?.trim() ?? '';
   final String sBaseDatos = (oArgs['basedatos'] as String?)?.trim() ?? '';
   final bool   bAdmin     = oArgs['admin'] == true;
-  final String sMode      = (oArgs['mode'] as String?)?.trim().toLowerCase() ?? 'upsert';
+  final String sMode      = (oArgs['mode']      as String?)?.trim().toLowerCase() ?? 'upsert';
 
   if (sTenant.isEmpty || sUsername.isEmpty || sPassword.isEmpty || sEmail.isEmpty || sBaseDatos.isEmpty) {
     _error('Faltan argumentos obligatorios: --tenant --username --password --email --basedatos');
@@ -43,7 +43,7 @@ Future<void> main(List<String> lstArgs) async {
   if (!<String>['upsert', 'insert', 'update'].contains(sMode)) {
     _error('--mode inválido: "$sMode" (debe ser upsert, insert o update)');
   }
-  if (sEmail.length > 42)   _error('email demasiado largo para USR_EMAILX (${sEmail.length} > 42)');
+  if (sEmail.length > 46)   _error('email demasiado largo para USR_EMAILX (${sEmail.length} > 46)');
   if (sUsername.length > 16) _error('username demasiado largo para USR_NOMBRE (${sUsername.length} > 16)');
 
   final String sTenantValido;
@@ -63,8 +63,7 @@ Future<void> main(List<String> lstArgs) async {
 
   // Verificar TENANT en la BD (esquema 2026-12: PK (TEN_SERVID,TEN_IDENTI)).
   final List<Map<String, dynamic>> lstTenant = await oDb.query(
-    'SELECT TEN_SERVID, TEN_IDENTI, TEN_NOMBRE FROM TENANT '
-    'WHERE TEN_SERVID = ${Config.servidorNro}',
+    'SELECT TEN_SERVID, TEN_IDENTI, TEN_NOMBRE FROM TENANT WHERE TEN_SERVID = ${Config.servidorNro}',
   );
 
   if (lstTenant.isEmpty) _error('La BD del tenant "$sTenantValido" no tiene fila en TENANT para SERVID=${Config.servidorNro}');
@@ -78,9 +77,7 @@ Future<void> main(List<String> lstArgs) async {
   // Resolver BDD_IDENTI (con o sin .fdb)
   final String sNombreBDD = sBaseDatos.toLowerCase().endsWith('.fdb') ? sBaseDatos : '$sBaseDatos.fdb';
   final List<Map<String, dynamic>> lstBDD = await oDb.query(
-    'SELECT BDD_SERVID, BDD_IDENTI, BDD_NOMBRE, BDD_ACTIVA FROM BASES_DATOS '
-    'WHERE BDD_SERVID = ${Config.servidorNro} '
-    'AND UPPER(BDD_NOMBRE) = UPPER(${FirebirdService.escape(sNombreBDD)})',
+    'SELECT BDD_SERVID, BDD_IDENTI, BDD_NOMBRE, BDD_ACTIVA FROM BASES_DATOS WHERE BDD_SERVID = ${Config.servidorNro} AND UPPER(BDD_NOMBRE) = UPPER(${FirebirdService.escape(sNombreBDD)})',
   );
 
   if (lstBDD.isEmpty) {
@@ -91,9 +88,7 @@ Future<void> main(List<String> lstArgs) async {
   if (sBDDActiva != 'T') _error('La base "$sNombreBDD" está INACTIVA (BDD_ACTIVA=$sBDDActiva)');
   // ¿Existe el usuario? Esquema 2026-12: WHERE por (USR_SERVID, USR_NOMBRE).
   final List<Map<String, dynamic>> lstUsu = await oDb.query(
-    'SELECT USR_SERVID, USR_IDENTI FROM USUARIOS '
-    'WHERE USR_SERVID = ${Config.servidorNro} '
-    'AND UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
+    'SELECT USR_SERVID, USR_IDENTI FROM USUARIOS WHERE USR_SERVID = ${Config.servidorNro} AND UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
   );
   final bool bExiste = lstUsu.isNotEmpty;
   if (sMode == 'insert' && bExiste)  _error('El usuario "$sUsername" ya existe (mode=insert)');
@@ -133,9 +128,7 @@ Future<void> main(List<String> lstArgs) async {
       ')',
     );
     final List<Map<String, dynamic>> lstNuevo = await oDb.query(
-      'SELECT USR_SERVID, USR_IDENTI FROM USUARIOS '
-      'WHERE USR_SERVID = ${Config.servidorNro} '
-      'AND UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
+      'SELECT USR_SERVID, USR_IDENTI FROM USUARIOS WHERE USR_SERVID = ${Config.servidorNro} AND UPPER(USR_NOMBRE) = UPPER(${FirebirdService.escape(sUsername)})',
     );
     final int iUsrIdentificador = lstNuevo.isEmpty ? 0 : (lstNuevo.first['usr_identi'] as num).toInt();
     _ok('usuario $sUsername (id=$iUsrIdentificador, base=$sNombreBDD, admin=$sAdmin) -> INSERT');

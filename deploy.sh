@@ -9,8 +9,10 @@ set -euo pipefail
 # ── Configuración ──────────────────────────────────────────────────────────
 SERVICIO="dart_api.service"
 DIR_APIS="/opt/apis"
+DIR_BACKUPS="$DIR_APIS/backups"
 BINARIO="api_server"
 BINARIO_NUEVO="api_server.new"
+MAX_BACKUPS=30
 USUARIO="dart-api"
 GRUPO="dart-api"
 ENDPOINT_SALUD="https://www.vanguardiasystems.net/api/health"
@@ -139,9 +141,19 @@ ok "Propietario: $(stat -c '%U:%G %A' "$BINARIO_NUEVO")"
 BINARIO_BAK=""
 if [ -f "$BINARIO" ]; then
   paso "Backup del binario actual"
-  BINARIO_BAK="${BINARIO}.bak.$(date +%Y%m%d_%H%M%S)"
+  mkdir -p "$DIR_BACKUPS"
+  BINARIO_BAK="$DIR_BACKUPS/${BINARIO}.bak.$(date +%Y%m%d_%H%M%S)"
   cp -a "$BINARIO" "$BINARIO_BAK"
   ok "Backup en $BINARIO_BAK"
+
+  # Mantener como máximo los $MAX_BACKUPS respaldos más nuevos
+  mapfile -t SOBRANTES < <(
+    ls -1t "$DIR_BACKUPS/${BINARIO}.bak."* 2>/dev/null | tail -n +"$((MAX_BACKUPS + 1))" || true
+  )
+  if [ "${#SOBRANTES[@]}" -gt 0 ]; then
+    rm -f -- "${SOBRANTES[@]}"
+    aviso "Eliminados ${#SOBRANTES[@]} backup(s) antiguo(s) (se conservan los últimos $MAX_BACKUPS)."
+  fi
 else
   aviso "No hay binario actual (primer deploy). Sin backup."
 fi
