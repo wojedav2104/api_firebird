@@ -116,6 +116,11 @@ class MigradorEsquema {
       print('[MIGRACION] $sRuta → v${oScript.version} '
           '(${oScript.archivo.uri.pathSegments.last})');
     }
+
+    // Migración completa: retener solo los respaldos más recientes de
+    // esta BD (los .fbk pesan lo mismo que la BD; sin límite, cada
+    // migración suma una copia entera para siempre).
+    await _purgarRespaldos('seguridad_${_nombreDesdeRuta(sRuta)}_', 3);
   }
 
   /// Versión registrada en la BD. 0 si aún no tiene la tabla: Firebird
@@ -144,21 +149,63 @@ class MigradorEsquema {
     final String sDestino =
         '${Config.backupDir}/seguridad_${_nombreDesdeRuta(sRuta)}_$sSello.fbk';
 
-    final ProcessResult oResultado = await Process.run(
-      Config.gbakPath,
-      ['-b', sRuta, sDestino],
-      environment: {
-        'ISC_USER': Config.fbUser,
-        'ISC_PASSWORD': Config.fbPassword,
-      },
-    );
+    // Antes de lanzar gbak: si muere adentro, el journal igual muestra
+    // qué BD y hacia dónde iba (el "respaldo previo" de abajo solo
+    // aparece si gbak termina bien).
+    print('[MIGRACION] respaldando $sRuta → $sDestino');
+
+    final ProcessResult oResultado;
+    try {
+      oResultado = await Process.run(
+        Config.gbakPath,
+        ['-b', sRuta, sDestino],
+        environment: {
+          'ISC_USER': Config.fbUser,
+          'ISC_PASSWORD': Config.fbPassword,
+        },
+      );
+    } on ProcessException catch (oError) {
+      // gbak inexistente/ejecutable ≠ "solicitud inválida": es infra.
+      // Sin esto subería como ProcessException y la ruta respondería
+      // 400 con diagnóstico falso.
+      throw FirebirdException(
+        'gbak no se pudo ejecutar (${Config.gbakPath}): $oError',
+      );
+    }
     if (oResultado.exitCode != 0) {
+      // El .fbk quedó a medio escribir: no sirve como respaldo y es una
+      // trampa en una restauración de emergencia. Fuera.
+      try { File(sDestino).deleteSync(); } catch (_) {}
       throw FirebirdException(
         'gbak falló (exit ${oResultado.exitCode})\n'
+        'BD: $sRuta\n'
+        'DESTINO: $sDestino\n'
         'STDERR: ${oResultado.stderr}',
       );
     }
     print('[MIGRACION] respaldo previo: $sDestino');
+  }
+
+  /// Deja como máximo [nMantener] respaldos de la BD indicada (por
+  /// prefijo de nombre, p.ej. "seguridad_cluny_") en Config.backupDir.
+  /// Los .fbk pesan como la BD completa: sin esto, cada migración suma
+  /// una copia entera para siempre. Borra siempre los más viejos.
+  static Future<void> _purgarRespaldos(String sPrefijo, int nMantener) async {
+    final Directory oDir = Directory(Config.backupDir);
+    if (!oDir.existsSync()) return;
+    final List<File> lstFbk = oDir
+        .listSync()
+        .whereType<File>()
+        .where((File o) =>
+            o.uri.pathSegments.last.startsWith(sPrefijo) &&
+            o.uri.pathSegments.last.endsWith('.fbk'))
+        .toList();
+    if (lstFbk.length <= nMantener) return;
+    lstFbk.sort((File a, File b) =>
+        b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+    for (int i = nMantener; i < lstFbk.length; i++) {
+      try { lstFbk[i].deleteSync(); } catch (_) {}
+    }
   }
 
   /// ".../databases/cluny/seguridad.fdb" → "cluny" (para nombrar el

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 import 'package:api_server/application/auth_service.dart';
@@ -19,9 +20,12 @@ class AuthRoutes {
   }
 
   Future<Response> _login(Request req) async {
+    // Fuera del try: el catch también lo necesita para el log (en Dart
+    // las variables del try no son visibles en los handlers).
+    String tenant = '';
     try {
       final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
-      final tenant   = (body['tenant']   as String?)?.trim() ?? '';
+      tenant        = (body['tenant']   as String?)?.trim() ?? '';
       final username = (body['username'] as String?)?.trim() ?? '';
       final password =  body['password'] as String? ?? '';
       if (tenant.isEmpty || username.isEmpty || password.isEmpty) {
@@ -39,7 +43,8 @@ class AuthRoutes {
         'bdInicial':    res.bdInicial,
         'paisInicial':  res.sPaisInicial,
       });
-    } on FirebirdException {
+    } on FirebirdException catch (oError) {
+      _logDbError('login', tenant, oError);
       return _error(500, 'Error de base de datos');
     } catch (_) {
       return _error(400, 'Solicitud inválida');
@@ -51,9 +56,11 @@ class AuthRoutes {
   /// JSON que el login, con tokens nuevos; el refresh presentado rota y
   /// deja de valer. null → mismo 401 que el login (uniforme).
   Future<Response> _refresh(Request req) async {
+    // Fuera del try: mismo motivo que en _login (scope del catch).
+    String tenant = '';
     try {
       final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
-      final tenant       = (body['tenant']       as String?)?.trim() ?? '';
+      tenant        = (body['tenant']       as String?)?.trim() ?? '';
       final refreshToken =  body['refreshToken'] as String? ?? '';
       if (tenant.isEmpty || refreshToken.isEmpty) {
         return _error(400, 'Datos incompletos');
@@ -70,7 +77,8 @@ class AuthRoutes {
         'bdInicial':    res.bdInicial,
         'paisInicial':  res.sPaisInicial,
       });
-    } on FirebirdException {
+    } on FirebirdException catch (oError) {
+      _logDbError('refresh', tenant, oError);
       return _error(500, 'Error de base de datos');
     } catch (_) {
       return _error(400, 'Solicitud inválida');
@@ -79,16 +87,19 @@ class AuthRoutes {
 
   /// Hito 2: logout. Revoca el refresh token (RFT_VIGENT='F'); el access token muere solo en minutos. Idempotente: si el token ya no existe, también responde 200.
   Future<Response> _logout(Request req) async {
+    // Fuera del try: mismo motivo que en _login (scope del catch).
+    String tenant = '';
     try {
       final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
-      final tenant       = (body['tenant']       as String?)?.trim() ?? '';
+      tenant        = (body['tenant']       as String?)?.trim() ?? '';
       final refreshToken =  body['refreshToken'] as String? ?? '';
       if (tenant.isEmpty || refreshToken.isEmpty) {
         return _error(400, 'Datos incompletos');
       }
       await auth.cerrarSesion(tenant: tenant, refreshToken: refreshToken);
       return _json({'ok': true});
-    } on FirebirdException {
+    } on FirebirdException catch (oError) {
+      _logDbError('logout', tenant, oError);
       return _error(500, 'Error de base de datos');
     } catch (_) {
       return _error(400, 'Solicitud inválida');
@@ -98,6 +109,17 @@ class AuthRoutes {
   Response _json(dynamic d, {int s = 200}) => Response(s, body: jsonEncode(d), headers: {'Content-Type': 'application/json; charset=utf-8'});
 
   Response _error(int s, String m)         => Response(s, body: jsonEncode({'error': m}), headers: {'Content-Type': 'application/json; charset=utf-8'});
+
+  /// Causa real del 500 al journal (anti-enumeración hacia afuera:
+  /// el cliente solo ve "Error de base de datos"). Mismo formato que
+  /// el [login] de FirebirdAuthService, para que el journal tenga una
+  /// sola pauta de lectura.
+  void _logDbError(String sRuta, String sTenant, Object oError) {
+    stderr.writeln(
+      '[$sRuta] ${DateTime.now().toIso8601String()} '
+      'tenant=$sTenant error=$oError',
+    );
+  }
 
 }
 
