@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# deploy.sh — Ciclo de deploy completo para la API de VS_CONTA.
+# deploy.sh — Ciclo de deploy genérico para la API Backend en Dart (Firebird 2.5.9).
 #
 # Compila el backend Dart, lo verifica, lo intercambia con el actual de forma atómica y valida el resultado con un health check. Si el arranque falla, vuelve automáticamente al binario anterior.
 #
