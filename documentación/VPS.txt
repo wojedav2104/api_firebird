@@ -113,3 +113,16 @@ git add .
 git commit -m "Mi comentario aquí"
 git push
 
+
+MIGRACIONES DE ESQUEMA (HITO 3)
+========================================================================================================================
+Los scripts numerados (migraciones/seguridad/000N_descripcion.sql, en UTF-8) son la fuente
+de verdad de la estructura de seguridad.fdb. Cada BD guarda su versión en ESQUEMA_VERSION.
+
+Al hacer login con credenciales válidas, la API aplica los scripts pendientes a la BD del
+tenant y al seguridad_master.fdb. ANTES de aplicar deja un respaldo gbak en
+/var/lib/firebird/vs_conta/backups/seguridad_<tenant>_<fecha>.fbk (en la raíz de backups/,
+no en las subcarpetas). Un cambio de estructura = crear 000N_xxx.sql + commit + push +
+deploy.sh; el primer login de cada tenant lo aplica solo.
+
+Verificar:  journalctl -u dart_api.service | grep MIGRACION

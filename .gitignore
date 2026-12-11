@@ -2,3 +2,6 @@
 build/
 api_server
 *.exe
+backups/
+*.patch
+api_server.new
