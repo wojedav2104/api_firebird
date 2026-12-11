@@ -58,6 +58,19 @@ class Config {
   static int get refreshTokenDias =>
       int.tryParse(Platform.environment['REFRESH_TOKEN_DIAS'] ?? '') ?? 30;
 
+  /// Hito 3 (migraciones de esquema): carpeta con los scripts numerados
+  /// 000N_descripcion.sql. La fuente de verdad de la estructura es esta
+  /// carpeta (en git), no el .fdb del modelo.
+  static String get migracionesDir =>
+      Platform.environment['MIGRACIONES_DIR'] ?? '/opt/apis/migraciones/seguridad';
+
+  /// Respaldo gbak previo a cada migración. La crea deploy.sh si falta.
+  static String get backupDir =>
+      Platform.environment['BACKUP_DIR'] ?? '/var/lib/firebird/vs_conta/backups';
+
+  static String get gbakPath =>
+      Platform.environment['GBAK_PATH'] ?? '/opt/firebird/bin/gbak';
+
   /// Caché del servidorNro (se lee una sola vez del archivo JSON).
   static int? _servidorNroCache;
 

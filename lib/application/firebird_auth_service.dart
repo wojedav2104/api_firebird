@@ -7,6 +7,7 @@ import 'package:api_server/application/tenant_resolver.dart';
 import 'package:api_server/config/config.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:api_server/db/firebird_service.dart';
+import 'package:api_server/db/migrador_esquema.dart';
 import 'package:api_server/infrastructure/jwt_service.dart';
 import 'package:api_server/infrastructure/password_hasher.dart';
 
@@ -30,11 +31,20 @@ class FirebirdAuthService implements AuthService {
   final PasswordHasher                            hasher;
   final FirebirdService Function(String sDbPath) crearDb;
 
+  /// Hito 3: sincroniza la estructura de la seguridad.fdb del tenant con
+  /// la del modelo (scripts numerados) antes de emitir la sesión.
+  late final MigradorEsquema migrador;
+
   FirebirdAuthService({
     required this.jwt,
     required this.hasher,
     required this.crearDb,
-  });
+  }) {
+    migrador = MigradorEsquema(
+      crearDb: crearDb,
+      rutaMaster: TenantResolver.prefijoLocal(Config.securityTemplate),
+    );
+  }
 
   @override
   Future<LoginResult?> login({
@@ -52,9 +62,9 @@ class FirebirdAuthService implements AuthService {
     }
 
     // 2. Abrir seguridad.fdb del tenant
-    final FirebirdService oDb = crearDb(
-      TenantResolver.prefijoLocal(TenantResolver.rutaSeguridad(sTenant)),
-    );
+    final String sRutaTenant =
+        TenantResolver.prefijoLocal(TenantResolver.rutaSeguridad(sTenant));
+    final FirebirdService oDb = crearDb(sRutaTenant);
 
     // 3. SELECT del usuario
     final String sUsuario = username.trim();
@@ -96,6 +106,14 @@ class FirebirdAuthService implements AuthService {
     if (sHash == null || sHash.isEmpty) return null;
     final bool bOk = await hasher.verify(password, sHash);
     if (!bOk) return null;
+
+    // 5b. Hito 3: credenciales correctas → estructura al día antes de
+    //     emitir la sesión. Al día cuesta dos SELECT livianos (versión del
+    //     tenant + versión del modelo). Si algo falla, FirebirdException
+    //     sube y la ruta responde 500: infra, no credenciales. Solo en
+    //     login: el refresh corre cada 15 minutos por sesión activa y no
+    //     debe pagar este chequeo.
+    await migrador.sincronizarTenant(sRutaTenant);
 
     // BD inicial del usuario (TAREAS 2b): BDD_NOMBRE llega del LEFT JOIN a BASES_DATOS;
     // '' cuando no tiene una registrada (la app avisa "sin conexión a una BD").

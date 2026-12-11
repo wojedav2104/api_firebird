@@ -101,6 +101,16 @@ ok "Entorno OK ($DIR_APIS, $SERVICIO)"
 
 cd "$DIR_APIS"
 
+# ── 1b. Carpeta de respaldos del migrador (Hito 3) ─────────────────────────
+# El migrador de esquema deja ahí los .fbk previos a cada migración. El
+# servicio corre como $USUARIO, así que la carpeta debe existir y ser
+# suya (gbak escribe el .fbk con el usuario del proceso). Si en
+# /etc/dart-api/env definiste BACKUP_DIR distinto, ajustá esta ruta.
+DIR_BACKUP_MIGRADOR="/var/lib/firebird/vs_conta/backups"
+mkdir -p "$DIR_BACKUP_MIGRADOR"
+chown "$USUARIO:$GRUPO" "$DIR_BACKUP_MIGRADOR"
+ok "Respaldos del migrador: $DIR_BACKUP_MIGRADOR (dueño $USUARIO)"
+
 # ── 2. dart analyze (opcional) ─────────────────────────────────────────────
 if [ "$SKIP_ANALYZE" -eq 0 ]; then
   paso "dart analyze"

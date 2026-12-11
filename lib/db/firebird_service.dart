@@ -44,6 +44,26 @@ class FirebirdService {
     return _runIsql(script);
   }
 
+  /// Hito 3 (migraciones): ejecuta un archivo .sql completo (varias
+  /// sentencias separadas por ";"). SET BAIL ON corta en el primer error
+  /// (sin él, isql sigue corriendo y devuelve exit 0 como si nada);
+  /// en Firebird 2.5 cada DDL comitea solo, por eso el migrador respalda
+  /// con gbak antes de aplicar nada.
+  Future<String> ejecutarArchivo(File oArchivo) async {
+    String sScript;
+    try {
+      sScript = await oArchivo.readAsString(encoding: utf8);
+    } on FormatException {
+      throw FirebirdException(
+        '${oArchivo.path} no está en UTF-8 (EMS guarda en UTF-16: '
+        're-guardalo con VS Code → "Guardar con codificación → UTF-8")',
+      );
+    }
+    // BOM UTF-8 (VS Code a veces lo agrega): isql no lo digiere.
+    if (sScript.startsWith('\uFEFF')) sScript = sScript.substring(1);
+    return _runIsql('SET BAIL ON;\n$sScript\nCOMMIT;\n');
+  }
+
   Future<int> insertReturningId(String sql) async {
     final output = await execute(sql);
     final matches = RegExp(r'(\d+)').allMatches(output).toList();
