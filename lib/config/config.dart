@@ -38,6 +38,10 @@ class Config {
   /// Raíz de las bases por tenant: <raíz>/<tenant>/seguridad.fdb. Por defecto apunta a la estructura real del VPS; configurable con FB_DATABASES_ROOT por si cambia algún día.
   static String get databasesRoot => Platform.environment['FB_DATABASES_ROOT'] ?? '/var/lib/firebird/vs_conta/databases';
 
+  /// Raíz de los archivos generados por Marangatú: <raíz>/<tenant>/. La carpeta del tenant la crea el módulo de generación de Marangatú cuando se implemente; CONFIGURACIÓN solo guarda la ruta calculada en CON_CARMAR. Configurable con MARANGATU_ROOT.
+  static String get marangatuRoot => Platform.environment['MARANGATU_ROOT'] ?? '/var/lib/firebird/vs_conta/marangatu';
+
+
   /// Secreto para firmar los JWT de acceso. Sin valor por defecto a propósito: si falta en el entorno, la API no arranca (mismo criterio que FB_PASSWORD). Se exigen 32 caracteres o más para que HS256 sea criptográficamente
   /// seguro. Se define en el servicio de systemd, nunca en el código.
   static String get jwtSecret {

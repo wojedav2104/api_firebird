@@ -3,6 +3,7 @@ import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 import 'package:api_server/config/config.dart';
 import 'package:api_server/db/firebird_service.dart';
+import 'package:api_server/infrastructure/jwt_service.dart';
 
 
 /// Rutas de Contabilidad (solo lectura, primera rebanada). Todas operan sobre la BD resuelta por resolverBaseDatos (req.context['bdPath']) y validan permisos contra PERMISOS_BD. El schema es el mismo en todas las BD (conta_master.fdb = plantilla).
@@ -24,6 +25,10 @@ class ContaRoutes {
     r.get('/api/conta/configuracion',    _listarConfiguracion);
     r.post('/api/conta/configuracion',   _grabarConfiguracion);
     r.delete('/api/conta/configuracion', _borrarConfiguracion);
+    r.get('/api/conta/tipos-doc-id',     _listarTiposDocId);
+    r.get('/api/conta/clientes',         _listarClientes);
+    r.post('/api/conta/clientes',        _grabarCliente);
+    r.delete('/api/conta/clientes/<servid|[0-9]+>/<identi|[0-9]+>', _borrarCliente);
     return r;
   }
 
@@ -45,13 +50,15 @@ class ContaRoutes {
     required String nombre,
     required String etiqueta,
     List<MapEntry<String, String>> listExtras = const <MapEntry<String, String>>[],
+    String? sOrden,
   }) async {
     final String sBdPath = req.context['bdPath'] as String;
     final FirebirdService oDb = FirebirdService(databasePath: sBdPath, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     final String sColumnasExtra = listExtras.isEmpty ? '' : ', ${listExtras.map((MapEntry<String, String> e) => e.value).join(', ')}';
+    final String sOrderBy = sOrden ?? nombre;
     try {
       final List<Map<String, dynamic>> lst = await oDb.query(
-        'SELECT $servidor, $id, $codigo, $nombre, $etiqueta$sColumnasExtra FROM $vista WHERE $servidor = ${Config.servidorNro} ORDER BY $nombre',
+        'SELECT $servidor, $id, $codigo, $nombre, $etiqueta$sColumnasExtra FROM $vista WHERE $servidor = ${Config.servidorNro} ORDER BY $sOrderBy',
       );
       return _json(lst.map((Map<String, dynamic> o) => <String, dynamic>{
         'servidor' : o[servidor.toLowerCase()],
@@ -311,6 +318,9 @@ class ContaRoutes {
   }
 
   Future<Response> _grabarConfiguracion(Request req) async {
+    final JwtClaims? oClaims = req.context['claims'] as JwtClaims?;
+    if (oClaims == null) return _error(401, 'No autenticado');
+
     final Map<String, dynamic> oBody;
     try {
       oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
@@ -328,8 +338,9 @@ class ContaRoutes {
     final int iCantidad = _toInt(oBody['cantidadBackups']);
     if (iCantidad < 1 || iCantidad > 100) return _error(400, 'Cantidad de backups debe estar entre 1 y 100');
 
-    final String sCarpeta = (oBody['carpetaMarangatu'] as String?)?.trim() ?? '';
-    if (sCarpeta.length > 100) return _error(400, 'Carpeta demasiado larga (máximo 100 caracteres)');
+    // carpetaMarangatu: ruta por convención <MARANGATU_ROOT>/<tenant>/. No la envía el cliente (el usuario final no la edita). El operador del VPS puede overridearla por SQL directamente en CONFIGURACION.CON_CARMAR si hace falta. La carpeta física la crea el módulo de generación de Marangatú cuando se implemente.
+    final String sCarpeta = '${Config.marangatuRoot}/${oClaims.tenant}/';
+    if (sCarpeta.length > 100) return _error(500, 'Ruta de Marangatú demasiado larga (${sCarpeta.length} > 100)');
 
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
@@ -353,6 +364,142 @@ class ContaRoutes {
       await oDb.execute('DELETE FROM CONFIGURACION WHERE CON_SERVID = ${Config.servidorNro}');
       return _json(null);
     } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  // ── TIPOS_DOC_ID (catálogo de solo lectura) ────────────────────────────
+
+  Future<Response> _listarTiposDocId(Request req) => _listarCatalogo(req,
+    vista: 'V_CONTA_ABM_TIPOS_DOC_ID', servidor: 'TDI_SERVID', id: 'TDI_IDENTI', codigo: 'TDI_CODIGO', nombre: 'TDI_NOMBRE', etiqueta: 'TDI_CNTIDI', sOrden: 'TDI_SERVID, TDI_IDENTI');
+
+  // ── CLIENTES ─────────────────────────────────────────────────────────
+
+  Future<Response> _listarClientes(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lst = await oDb.query(
+        'SELECT '
+          'CLI_SERVID, CLI_IDENTI, CLI_CODIGO, CLI_NOMBRE, CLI_DIRECC, CLI_TELEFO, CLI_CELULA, '
+          'CLI_IDELOC, CLI_CODLOC, CLI_NOMLOC, CLI_CNLOCA, CLI_CNDEPA, '
+          'CLI_EMAILX, CLI_IDETDI, CLI_CODTDI, CLI_NOMTDI, CLI_CNTIDI, '
+          'CLI_NROIDE, CLI_TIPCLI, CLI_ESDIPL, CLI_ESTADO '
+        'FROM V_CONTA_ABM_CLIENTES WHERE CLI_SERVID = ${Config.servidorNro} ORDER BY CLI_CODIGO',
+      );
+      return _json(lst.map(_clienteDesdeFila).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Map<String, dynamic> _clienteDesdeFila(Map<String, dynamic> o) => <String, dynamic>{
+    'servidor'            : o['cli_servid'],
+    'identificador'       : o['cli_identi'],
+    'codigo'              : (o['cli_codigo']   ?? '').toString().trim(),
+    'nombre'              : (o['cli_nombre']   ?? '').toString(),
+    'direccion'           : (o['cli_direcc']   ?? '').toString(),
+    'telefono'            : (o['cli_telefo']   ?? '').toString(),
+    'celular'             : (o['cli_celula']   ?? '').toString(),
+    'localidad'           : o['cli_ideloc'],
+    'localidadCodigo'     : (o['cli_codloc']   ?? '').toString().trim(),
+    'localidadNombre'     : (o['cli_nomloc']   ?? '').toString(),
+    'localidadEtiqueta'   : (o['cli_cnloca']   ?? '').toString(),
+    'departamento'        : (o['cli_cndepa']   ?? '').toString(),
+    'email'               : (o['cli_emailx']   ?? '').toString(),
+    'tipoDocumento'       : o['cli_idetdi'],
+    'tipoDocumentoCodigo' : (o['cli_codtdi']   ?? '').toString().trim(),
+    'tipoDocumentoNombre' : (o['cli_nomtdi']   ?? '').toString(),
+    'numeroDocumento'     : (o['cli_nroide']   ?? '').toString(),
+    'tipoCliente'         : (o['cli_tipcli']   ?? 'L').toString(),
+    'esDiplomatico'       : (o['cli_esdipl'] == 'T') ? 'S' : 'N',
+    'estado'              : (o['cli_estado']   ?? 'A').toString(),
+  };
+
+  Future<Response> _grabarCliente(Request req) async {
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+    final String sCodigo = (oBody['codigo'] as String?)?.trim() ?? '';
+    final String sNombre = (oBody['nombre'] as String?)?.trim() ?? '';
+    if (sNombre.isEmpty) return _error(400, 'Nombre es obligatorio');
+    if (sCodigo.length > 6)  return _error(400, 'Código demasiado largo (máximo 6 caracteres)');
+
+    if (sNombre.length > 40) return _error(400, 'Nombre demasiado largo (máximo 40 caracteres)');
+
+    final int iLocalidad = _toInt(oBody['localidad']);
+    if (iLocalidad <= 0) return _error(400, 'Localidad es obligatoria');
+
+    final int iTipoDoc = _toInt(oBody['tipoDocumento']);
+    if (iTipoDoc <= 0) return _error(400, 'Tipo de documento es obligatorio');
+
+    final String sNumeroDoc = (oBody['numeroDocumento'] as String?)?.trim() ?? '';
+    if (sNumeroDoc.isEmpty) return _error(400, 'Número de documento es obligatorio');
+    if (sNumeroDoc.length > 10) return _error(400, 'Número de documento demasiado largo (máximo 10 caracteres)');
+
+    final String sTipoCli = (oBody['tipoCliente'] as String?)?.trim().toUpperCase() ?? 'L';
+    if (sTipoCli != 'L' && sTipoCli != 'E') return _error(400, 'Tipo de cliente inválido');
+
+    final String sEsDipl = _siNoToTF(oBody['esDiplomatico']);
+
+    final String sDireccion = (oBody['direccion'] as String?)?.trim() ?? '';
+    final String sTelefono  = (oBody['telefono']  as String?)?.trim() ?? '';
+    final String sCelular   = (oBody['celular']   as String?)?.trim() ?? '';
+    final String sEmail     = (oBody['email']     as String?)?.trim() ?? '';
+    if (sDireccion.length > 60) return _error(400, 'Dirección demasiado larga (máximo 60 caracteres)');
+    if (sTelefono.length  > 15) return _error(400, 'Teléfono demasiado largo (máximo 15 caracteres)');
+    if (sCelular.length   > 15) return _error(400, 'Celular demasiado largo (máximo 15 caracteres)');
+    if (sEmail.length     > 46) return _error(400, 'E-mail demasiado largo (máximo 46 caracteres)');
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute(
+        'EXECUTE PROCEDURE SP_CONTA_GRABAR_CLIENTE('
+          '${Config.servidorNro}, $iIdentificador, '
+          '${FirebirdService.escape(sCodigo)}, '
+          '${FirebirdService.escape(sNombre)}, '
+          '${FirebirdService.escape(sDireccion)}, '
+          '${FirebirdService.escape(sTelefono)}, '
+          '${FirebirdService.escape(sCelular)}, '
+          '$iLocalidad, '
+          '${FirebirdService.escape(sEmail)}, '
+          '$iTipoDoc, '
+          '${FirebirdService.escape(sNumeroDoc)}, '
+          "'$sTipoCli', '$sEsDipl')",
+      );
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Future<Response> _borrarCliente(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    return _borrarFisicoOLogico(oDb, sTabla: 'CLIENTES', sColServid: 'CLI_SERVID', sColIdenti: 'CLI_IDENTI', sColEstado: 'CLI_ESTADO', iServidor: iServidor, iIdenti: iIdenti);
+  }
+
+  /// Borrado estándar del proyecto: intenta DELETE físico. Si Firebird lo rechaza por FK (el registro tiene movimientos), hace UPDATE <colEstado>='I' (baja lógica). Devuelve 200 null en ambos casos; el tipo de borrado queda registrado 
+  /// en el log del server. Aplicable a toda tabla con columna *_ESTADO (D_ESTADO_FILA: A/I).
+  Future<Response> _borrarFisicoOLogico(FirebirdService oDb, {required String sTabla, required String sColServid, required String sColIdenti, required String sColEstado, required int iServidor, required int iIdenti}) async {
+    try {
+      await oDb.execute('DELETE FROM $sTabla WHERE $sColServid = $iServidor AND $sColIdenti = $iIdenti');
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message.toUpperCase();
+      if (sMsg.contains('FOREIGN KEY') || sMsg.contains('23000')) {
+        try {
+          await oDb.execute("UPDATE $sTabla SET $sColEstado = 'I' WHERE $sColServid = $iServidor AND $sColIdenti = $iIdenti");
+          return _json(null);
+        } on FirebirdException catch (oError2) {
+          return _error(500, 'Error de BD al dar de baja lógica: $oError2');
+        }
+      }
       return _error(500, 'Error de BD: $oError');
     }
   }
