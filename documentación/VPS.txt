@@ -12,6 +12,18 @@ REINICIAR EL SERVICIO DE FIREBIRD
 ========================================================================================================================
 systemctl restart firebird.service
 
+OJO (lección del 2026-12-11): esa línea reinicia al GUARDIÁN (fbguard), no al
+servidor (fbserver) que ya está corriendo. El fbserver viejo sobrevive y conserva
+la configuración con la que ARRANCÓ (DatabaseAccess incluido): editar firebird.conf
+y hacer solo systemctl restart NO aplica el cambio. Para reiniciar de verdad:
+
+  systemctl stop firebird.service
+  pkill -x fbguard 2>/dev/null; pkill -x fbserver 2>/dev/null; sleep 2
+  ss -tlnp | grep 3050        # tiene que quedar VACÍO (nada escucha)
+  systemctl start firebird.service
+  ps -o pid,lstart,args -C fbserver   # lstart de HOY = configuración nueva cargada
+
+
 
 ESTRUCTURA DEL ÁRBOL DE LA APLICACIÓN API_SERVER (usada para conectar la aplicación Flutter con Firebird 2.5.9)
 ========================================================================================================================
@@ -126,3 +138,26 @@ no en las subcarpetas). Un cambio de estructura = crear 000N_xxx.sql + commit + 
 deploy.sh; el primer login de cada tenant lo aplica solo.
 
 Verificar:  journalctl -u dart_api.service | grep MIGRACION
+
+
+PROTOCOLO DE PRUEBA ANTES DE UNA MIGRACION NUEVA (HITO 3C)
+========================================================================================================================
+Probar SIEMPRE un 000N nuevo sobre una copia restaurada de un respaldo, nunca directo
+sobre las BD vivas (lección del 2026-12-11: un script o un permiso malo puede dejar a
+todos los usuarios fuera). La copia debe vivir dentro de /var/lib/firebird/vs_conta
+(lo exige DatabaseAccess = Restrict) y su dueño debe ser firebird:
+
+  mkdir -p /var/lib/firebird/vs_conta/pruebas
+  chown firebird:firebird /var/lib/firebird/vs_conta/pruebas
+  source /etc/dart-api/env
+  env ISC_USER="$FB_USER" ISC_PASSWORD="$FB_PASSWORD" /opt/firebird/bin/gbak -b 127.0.0.1:/var/lib/firebird/vs_conta/databases/cluny/seguridad.fdb /var/lib/firebird/vs_conta/pruebas/sonda.fbk
+  env ISC_USER="$FB_USER" ISC_PASSWORD="$FB_PASSWORD" /opt/firebird/bin/gbak -c /var/lib/firebird/vs_conta/pruebas/sonda.fbk 127.0.0.1:/var/lib/firebird/vs_conta/pruebas/seguridad_prueba.fdb
+  { printf 'SET BAIL ON;\n'; cat /opt/apis/migraciones/seguridad/000N_xxx.sql; printf '\nQUIT;\n'; } | env ISC_USER="$FB_USER" ISC_PASSWORD="$FB_PASSWORD" /opt/firebird/bin/isql -q 127.0.0.1:/var/lib/firebird/vs_conta/pruebas/seguridad_prueba.fdb
+
+Verificar los objetos que crea el script directamente en la copia (ESQUEMA_VERSION solo
+lo actualiza el migrador, no el script). Verde → git add/commit/push + deploy.sh; el
+primer login de cada tenant lo aplica solo. Desde el hito 3c, un fallo de migración NO
+bloquea el login: queda como [MIGRACION] WARNING en el journal y se reintenta en el
+login siguiente.
+
+  rm -f /var/lib/firebird/vs_conta/pruebas/seguridad_prueba.fdb /var/lib/firebird/vs_conta/pruebas/sonda.fbk

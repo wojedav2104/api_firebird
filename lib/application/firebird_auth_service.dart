@@ -107,12 +107,13 @@ class FirebirdAuthService implements AuthService {
     final bool bOk = await hasher.verify(password, sHash);
     if (!bOk) return null;
 
-    // 5b. Hito 3: credenciales correctas → estructura al día antes de
-    //     emitir la sesión. Al día cuesta dos SELECT livianos (versión del
-    //     tenant + versión del modelo). Si algo falla, FirebirdException
-    //     sube y la ruta responde 500: infra, no credenciales. Solo en
-    //     login: el refresh corre cada 15 minutos por sesión activa y no
-    //     debe pagar este chequeo.
+    // 5b. Hito 3: credenciales correctas → intenta dejar la estructura
+    //     al día antes de emitir la sesión. Al día cuesta dos SELECT
+    //     livianos (versión del tenant + versión del modelo). Hito 3c:
+    //     si algo falla, queda en el journal y el login CONTINÚA con la
+    //     estructura vigente — un fallo de migración no puede dejar a
+    //     todos los usuarios fuera. Solo en login: el refresh corre
+    //     cada 15 minutos por sesión activa y no debe pagar esto.
     await migrador.sincronizarTenant(sRutaTenant);
 
     // BD inicial del usuario (TAREAS 2b): BDD_NOMBRE llega del LEFT JOIN a BASES_DATOS;

@@ -25,8 +25,12 @@ class ScriptMigracion {
 ///     dos logins simultáneos no pueden lanzar migraciones en paralelo
 ///     sobre la misma BD.
 ///
-/// Cualquier fallo sube como FirebirdException → el login lo reporta
-/// como 500: es un problema de infraestructura, no de credenciales.
+/// Hito 3c — la migración es best-effort: un fallo (master ilegible,
+/// gbak roto, script con error) queda en el journal y el login SIGUE
+/// con la estructura vigente. Lección del 2026-12-11: un master con
+/// permisos malos dejó a TODOS los usuarios con 500; eso no puede
+/// volver a pasar. Solo la query de usuario y el grabado de tokens
+/// siguen siendo error de infra que el login no puede sortear.
 class MigradorEsquema {
 
   /// Fábrica de conexiones, la misma que usa FirebirdAuthService.
@@ -40,11 +44,12 @@ class MigradorEsquema {
   /// Migraciones en curso por ruta de BD (cola que serializa por ruta).
   final Map<String, Future<void>> _enCurso = {};
 
-  /// Punto de entrada desde el login: garantiza que el tenant esté al día
-  /// antes de que la query de usuario toque la BD. Con la BD al día cuesta
-  /// dos SELECT livianos a una tabla de una fila (uno acá, otro en el
-  /// modelo). Si algo falla, FirebirdException sube y la ruta responde
-  /// 500: infra, no credenciales.
+  /// Punto de entrada desde el login: deja el tenant al día SI PUEDE.
+  /// Corre DESPUÉS de la query de usuario y de verificar la contraseña
+  /// (ver FirebirdAuthService.login): llegar acá ya demuestra que la BD
+  /// abre y autentica con la estructura vigente — migrar es mejora, no
+  /// requisito del login. Hito 3c: cualquier fallo queda en el journal
+  /// y el login continúa; nunca más un 500 que deje a todos fuera.
   Future<void> sincronizarTenant(String sRutaTenant) =>
       _conCerrotejo(sRutaTenant, () async {
         // 1. Scripts disponibles (fuente de verdad: el repo, vía git pull).
@@ -55,11 +60,27 @@ class MigradorEsquema {
         //    queda atrás, y los tenants nuevos sembrados desde él nacen
         //    al día. Con su propio cerrojo: dos tenants logueando a la
         //    vez no deben migrar el modelo en paralelo.
-        await _conCerrotejo(
-            rutaMaster, () => _aplicarPendientes(rutaMaster, lstScripts));
+        //    Best-effort (hito 3c): el modelo solo hace falta para
+        //    sembrar tenants nuevos; que esté roto no puede frenar el
+        //    login de los ya existentes.
+        try {
+          await _conCerrotejo(
+              rutaMaster, () => _aplicarPendientes(rutaMaster, lstScripts));
+        } catch (oError) {
+          print('[MIGRACION] WARNING: el modelo no se pudo sincronizar '
+              '($rutaMaster); el login continúa. error=$oError');
+        }
 
-        // 3. El tenant.
-        await _aplicarPendientes(sRutaTenant, lstScripts);
+        // 3. El tenant. Mismo criterio: el fallo queda en el journal y
+        //    el login sigue con la estructura vigente; la próxima sesión
+        //    vuelve a intentar. Las rutas que necesiten la estructura
+        //    nueva fallarán ellas solas — no la puerta de entrada.
+        try {
+          await _aplicarPendientes(sRutaTenant, lstScripts);
+        } catch (oError) {
+          print('[MIGRACION] WARNING: $sRutaTenant quedó sin migrar; el '
+              'login continúa con la estructura vigente. error=$oError');
+        }
       });
 
   /// Serializa [tarea] por ruta de BD. Un fallo de la migración anterior
