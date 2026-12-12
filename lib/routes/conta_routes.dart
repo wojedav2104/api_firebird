@@ -29,6 +29,12 @@ class ContaRoutes {
     r.get('/api/conta/clientes',         _listarClientes);
     r.post('/api/conta/clientes',        _grabarCliente);
     r.delete('/api/conta/clientes/<servid|[0-9]+>/<identi|[0-9]+>', _borrarCliente);
+    r.get('/api/conta/proveedores',      _listarProveedores);
+    r.post('/api/conta/proveedores',     _grabarProveedor);
+    r.delete('/api/conta/proveedores/<servid|[0-9]+>/<identi|[0-9]+>', _borrarProveedor);
+    r.get('/api/conta/timbrados-propios',    _listarTimbradosPropios);
+    r.post('/api/conta/timbrados-propios',   _grabarTimbradoPropio);
+    r.delete('/api/conta/timbrados-propios/<servid|[0-9]+>/<identi|[0-9]+>', _borrarTimbradoPropio);
     return r;
   }
 
@@ -482,6 +488,249 @@ class ContaRoutes {
 
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     return _borrarFisicoOLogico(oDb, sTabla: 'CLIENTES', sColServid: 'CLI_SERVID', sColIdenti: 'CLI_IDENTI', sColEstado: 'CLI_ESTADO', iServidor: iServidor, iIdenti: iIdenti);
+  }
+
+  // ── PROVEEDORES ──────────────────────────────────────────────────────
+
+  Future<Response> _listarProveedores(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lst = await oDb.query(
+        'SELECT '
+          'PRO_SERVID, PRO_IDENTI, PRO_CODIGO, PRO_NOMBRE, PRO_DIRECC, PRO_TELEFO, PRO_CELULA, '
+          'PRO_IDELOC, PRO_CODLOC, PRO_NOMLOC, PRO_CNLOCA, PRO_CNDEPA, '
+          'PRO_EMAILX, PRO_IDETDI, PRO_CODTDI, PRO_NOMTDI, PRO_CNTIDI, '
+          'PRO_NROIDE, PRO_TIPPRO, PRO_SERPUB, PRO_ESTADO '
+        'FROM V_CONTA_ABM_PROVEEDORES WHERE PRO_SERVID = ${Config.servidorNro} ORDER BY PRO_CODIGO',
+      );
+      return _json(lst.map(_proveedorDesdeFila).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Map<String, dynamic> _proveedorDesdeFila(Map<String, dynamic> o) => <String, dynamic>{
+    'servidor'            : o['pro_servid'],
+    'identificador'       : o['pro_identi'],
+    'codigo'              : (o['pro_codigo']   ?? '').toString().trim(),
+    'nombre'              : (o['pro_nombre']   ?? '').toString(),
+    'direccion'           : (o['pro_direcc']   ?? '').toString(),
+    'telefono'            : (o['pro_telefo']   ?? '').toString(),
+    'celular'             : (o['pro_celula']   ?? '').toString(),
+    'localidad'           : o['pro_ideloc'],
+    'localidadCodigo'     : (o['pro_codloc']   ?? '').toString().trim(),
+    'localidadNombre'     : (o['pro_nomloc']   ?? '').toString(),
+    'localidadEtiqueta'   : (o['pro_cnloca']   ?? '').toString(),
+    'departamento'        : (o['pro_cndepa']   ?? '').toString(),
+    'email'               : (o['pro_emailx']   ?? '').toString(),
+    'tipoDocumento'       : o['pro_idetdi'],
+    'tipoDocumentoCodigo' : (o['pro_codtdi']   ?? '').toString().trim(),
+    'tipoDocumentoNombre' : (o['pro_nomtdi']   ?? '').toString(),
+    'numeroDocumento'     : (o['pro_nroide']   ?? '').toString(),
+    'tipoProveedor'       : (o['pro_tippro']   ?? 'L').toString(),
+    'esServicioPublico'   : (o['pro_serpub'] == 'T') ? 'S' : 'N',
+    'estado'              : (o['pro_estado']   ?? 'A').toString(),
+  };
+
+  Future<Response> _grabarProveedor(Request req) async {
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final String sCodigo = (oBody['codigo'] as String?)?.trim() ?? '';
+    final String sNombre = (oBody['nombre'] as String?)?.trim() ?? '';
+    if (sNombre.isEmpty) return _error(400, 'Nombre es obligatorio');
+    if (sNombre.replaceAll(' ', '').length < 2) return _error(400, 'El nombre debe tener al menos 2 letras (sin contar espacios) para generar el código');
+    if (sNombre.length > 40) return _error(400, 'Nombre demasiado largo (máximo 40 caracteres)');
+    if (sCodigo.length > 6)  return _error(400, 'Código demasiado largo (máximo 6 caracteres)');
+
+    final int iLocalidad = _toInt(oBody['localidad']);
+    if (iLocalidad <= 0) return _error(400, 'Localidad es obligatoria');
+
+    final int iTipoDoc = _toInt(oBody['tipoDocumento']);
+    if (iTipoDoc <= 0) return _error(400, 'Tipo de documento es obligatorio');
+
+    final String sNumeroDoc = (oBody['numeroDocumento'] as String?)?.trim() ?? '';
+    if (sNumeroDoc.isEmpty) return _error(400, 'Número de documento es obligatorio');
+    if (sNumeroDoc.length > 10) return _error(400, 'Número de documento demasiado largo (máximo 10 caracteres)');
+
+    final String sTipoProv = (oBody['tipoProveedor'] as String?)?.trim().toUpperCase() ?? 'L';
+    if (sTipoProv != 'L' && sTipoProv != 'E') return _error(400, 'Tipo de proveedor inválido');
+
+    final String sSerPub = _siNoToTF(oBody['esServicioPublico']);
+
+    final String sDireccion = (oBody['direccion'] as String?)?.trim() ?? '';
+    final String sTelefono  = (oBody['telefono']  as String?)?.trim() ?? '';
+    final String sCelular   = (oBody['celular']   as String?)?.trim() ?? '';
+    final String sEmail     = (oBody['email']     as String?)?.trim() ?? '';
+    if (sDireccion.length > 60) return _error(400, 'Dirección demasiado larga (máximo 60 caracteres)');
+    if (sTelefono.length  > 15) return _error(400, 'Teléfono demasiado largo (máximo 15 caracteres)');
+    if (sCelular.length   > 15) return _error(400, 'Celular demasiado largo (máximo 15 caracteres)');
+    if (sEmail.length     > 46) return _error(400, 'E-mail demasiado largo (máximo 46 caracteres)');
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute(
+        'EXECUTE PROCEDURE SP_CONTA_GRABAR_PROVEEDOR('
+          '${Config.servidorNro}, $iIdentificador, '
+          '${FirebirdService.escape(sCodigo)}, '
+          '${FirebirdService.escape(sNombre)}, '
+          '${FirebirdService.escape(sDireccion)}, '
+          '${FirebirdService.escape(sTelefono)}, '
+          '${FirebirdService.escape(sCelular)}, '
+          '$iLocalidad, '
+          '${FirebirdService.escape(sEmail)}, '
+          '$iTipoDoc, '
+          '${FirebirdService.escape(sNumeroDoc)}, '
+          "'$sTipoProv', '$sSerPub')",
+      );
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      // El trigger puede lanzar E_NOMBRE_PROVEEDOR_MUY_CORTO; lo traducimos a 400.
+      if (oError.message.contains('E_NOMBRE_PROVEEDOR_MUY_CORTO')) {
+        return _error(400, 'El nombre debe tener al menos 2 letras (sin contar espacios) para generar el código');
+      }
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Future<Response> _borrarProveedor(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    return _borrarFisicoOLogico(oDb, sTabla: 'PROVEEDORES', sColServid: 'PRO_SERVID', sColIdenti: 'PRO_IDENTI', sColEstado: 'PRO_ESTADO', iServidor: iServidor, iIdenti: iIdenti);
+  }
+
+  // ── TIMBRADOS PROPIOS ────────────────────────────────────────────────
+
+  Future<Response> _listarTimbradosPropios(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lst = await oDb.query(
+        'SELECT TIM_SERVID, TIM_IDENTI, TIM_NUMERO, TIM_FECINI, TIM_FECFIN, '
+          'TIM_AFEAUF, TIM_AFEFAC, TIM_AFENCR, TIM_AFENDB, TIM_AFENRE, TIM_AFERET, '
+          'TIM_MEDGEN, TIM_ULTDOC, TIM_ESTADO '
+        'FROM V_CONTA_ABM_TIMBRADOS_PROP WHERE TIM_SERVID = ${Config.servidorNro} ORDER BY TIM_NUMERO',
+      );
+      return _json(lst.map(_timbradoPropioDesdeFila).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Map<String, dynamic> _timbradoPropioDesdeFila(Map<String, dynamic> o) => <String, dynamic>{
+    'servidor'           : o['tim_servid'],
+    'identificador'      : o['tim_identi'],
+    'numero'             : (o['tim_numero']  ?? '').toString().trim(),
+    'fechaInicio'        : _fechaFirebirdADdMmAaaa(o['tim_fecini']),
+    'fechaFin'           : _fechaFirebirdADdMmAaaa(o['tim_fecfin']),
+    'medioGeneracion'    : o['tim_medgen'],
+    'ultimoDocumento'    : (o['tim_ultdoc']  ?? '').toString().trim(),
+    'afectaAutofactura'  : (o['tim_afeauf'] == 'T') ? 'S' : 'N',
+    'afectaFactura'      : (o['tim_afefac'] == 'T') ? 'S' : 'N',
+    'afectaNotaCredito'  : (o['tim_afencr'] == 'T') ? 'S' : 'N',
+    'afectaNotaDebito'   : (o['tim_afendb'] == 'T') ? 'S' : 'N',
+    'afectaNotaRemision' : (o['tim_afenre'] == 'T') ? 'S' : 'N',
+    'afectaRetencion'    : (o['tim_aferet'] == 'T') ? 'S' : 'N',
+    'estado'             : (o['tim_estado']  ?? 'A').toString(),
+  };
+
+  /// Convierte la salida de Firebird para DATE (típicamente DD-MMM-YYYY, o YYYY-MM-DD si el locale lo fuerza) a dd/mm/aaaa. Devuelve '' para NULL.
+  String _fechaFirebirdADdMmAaaa(dynamic v) {
+    if (v == null) return '';
+    final String s = v.toString().trim();
+    if (s.isEmpty) return '';
+    const Map<String, String> mapMeses = <String, String>{
+      'JAN': '01', 'FEB': '02', 'MAR': '03', 'APR': '04', 'MAY': '05', 'JUN': '06',
+      'JUL': '07', 'AUG': '08', 'SEP': '09', 'OCT': '10', 'NOV': '11', 'DEC': '12',
+    };
+    final List<String> parts = s.split('-');
+    if (parts.length == 3 && mapMeses.containsKey(parts[1].toUpperCase())) {
+      return '${parts[0].padLeft(2, '0')}/${mapMeses[parts[1].toUpperCase()]}/${parts[2]}';
+    }
+    if (parts.length == 3 && parts[0].length == 4) {
+      return '${parts[2].padLeft(2, '0')}/${parts[1].padLeft(2, '0')}/${parts[0]}';
+    }
+    return s;
+  }
+
+  /// Convierte dd/mm/aaaa a expresión SQL para Firebird: CAST('yyyy-mm-dd' AS DATE) o NULL.
+  String _fechaCastSql(String? sDdMmAaaa) {
+    final String s = (sDdMmAaaa ?? '').trim();
+    if (s.isEmpty) return 'NULL';
+    final List<String> parts = s.split('/');
+    if (parts.length != 3) return 'NULL';
+    return "CAST('${parts[2].padLeft(4, '0')}-${parts[1].padLeft(2, '0')}-${parts[0].padLeft(2, '0')}' AS DATE)";
+  }
+
+  Future<Response> _grabarTimbradoPropio(Request req) async {
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final String sNumero = (oBody['numero'] as String?)?.trim() ?? '';
+    if (sNumero.length != 8) return _error(400, 'Número de Timbrado debe tener 8 dígitos');
+    final int? iNum = int.tryParse(sNumero);
+    if (iNum == null) return _error(400, 'Número de Timbrado debe ser numérico');
+    if (iNum < 10000001 || iNum > 99999999) return _error(400, 'Número de Timbrado fuera de rango (10000001..99999999)');
+
+    final String sFechaIni = (oBody['fechaInicio'] as String?)?.trim() ?? '';
+    if (sFechaIni.isEmpty) return _error(400, 'Fecha de Inicio es obligatoria');
+    final String sFechaFin = (oBody['fechaFin'] as String?)?.trim() ?? '';
+
+    final int iMedGen = _toInt(oBody['medioGeneracion']);
+    if (!<int>[1, 3, 6, 7].contains(iMedGen)) return _error(400, 'Medio de Generación inválido');
+
+    if (iMedGen == 7 && sFechaFin.isNotEmpty) {
+      return _error(400, 'Un timbrado de Documentos Electrónicos no debe tener Fecha de Fin');
+    }
+
+    final String sUltDoc = (oBody['ultimoDocumento'] as String?)?.trim() ?? '';
+    if (sUltDoc.length > 15) return _error(400, 'Último Documento demasiado largo (máximo 15 caracteres)');
+
+    final String sAuf = _siNoToTF(oBody['afectaAutofactura']);
+    final String sFac = _siNoToTF(oBody['afectaFactura']);
+    final String sNcr = _siNoToTF(oBody['afectaNotaCredito']);
+    final String sNdb = _siNoToTF(oBody['afectaNotaDebito']);
+    final String sNre = _siNoToTF(oBody['afectaNotaRemision']);
+    final String sRet = _siNoToTF(oBody['afectaRetencion']);
+    if (<String>[sAuf, sFac, sNcr, sNdb, sNre, sRet].every((String s) => s == 'F')) {
+      return _error(400, 'Debe afectar al menos a un tipo de documento');
+    }
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute(
+        'EXECUTE PROCEDURE SP_CONTA_GRABAR_TIMBRADOS_PROP('
+          '${Config.servidorNro}, $iIdentificador, '
+          '${FirebirdService.escape(sNumero)}, '
+          '${_fechaCastSql(sFechaIni)}, '
+          '${_fechaCastSql(sFechaFin)}, '
+          "'$sAuf', '$sFac', '$sNcr', '$sNdb', '$sNre', '$sRet', "
+          '$iMedGen, '
+          '${FirebirdService.escape(sUltDoc)})',
+      );
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Future<Response> _borrarTimbradoPropio(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    return _borrarFisicoOLogico(oDb, sTabla: 'TIMBRADOS_PROP', sColServid: 'TIM_SERVID', sColIdenti: 'TIM_IDENTI', sColEstado: 'TIM_ESTADO', iServidor: iServidor, iIdenti: iIdenti);
   }
 
   /// Borrado estándar del proyecto: intenta DELETE físico. Si Firebird lo rechaza por FK (el registro tiene movimientos), hace UPDATE <colEstado>='I' (baja lógica). Devuelve 200 null en ambos casos; el tipo de borrado queda registrado 
