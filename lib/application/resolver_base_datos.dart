@@ -1,20 +1,22 @@
 import 'dart:convert';
-import 'package:shelf/shelf.dart';
+
 import 'package:api_server/application/tenant_resolver.dart';
 import 'package:api_server/config/config.dart';
 import 'package:api_server/db/firebird_service.dart';
+import 'package:api_server/db/sincronizador_esquema.dart';
 import 'package:api_server/infrastructure/jwt_service.dart';
+import 'package:shelf/shelf.dart';
 
-/// Middleware que valida el header X-BaseDatos contra PERMISOS_BD. Debe ir DESPUÉS de autenticarJwt (necesita req.context['claims']). Solo actúa sobre las rutas que empiezan con un prefijo de lstRutasConBD.
-///
-/// Inyecta en context: 'bdPath', 'bdNivel' (1=lectura+escritura, 2=solo lectura), 'bdNombre'.
-/// Errores: 400 (header faltante o inválido), 403 (sin permiso / nivel 2 en escritura), 500 (fallo BD).
-Middleware resolverBaseDatos({required List<String> lstRutasConBD}) {
+
+Middleware resolverBaseDatos({
+  required List<String> lstRutasConBD,
+  required SincronizadorEsquema sincronizador,
+}) {
   return (Handler innerHandler) {
     return (Request req) async {
-
-      final bool bAplica = lstRutasConBD.any((String s) =>
-          req.url.path == s || req.url.path.startsWith('$s/'));
+      final bool bAplica = lstRutasConBD.any(
+        (String s) => req.url.path == s || req.url.path.startsWith('$s/'),
+      );
       if (!bAplica) return innerHandler(req);
 
       final JwtClaims? oClaims = req.context['claims'] as JwtClaims?;
@@ -28,13 +30,15 @@ Middleware resolverBaseDatos({required List<String> lstRutasConBD}) {
 
       final FirebirdService oDbSeg = FirebirdService(
         databasePath: TenantResolver.prefijoLocal(
-          TenantResolver.rutaSeguridad(oClaims.tenant)),
-        user     : Config.fbUser,
-        password : Config.fbPassword,
-        isqlPath : Config.isqlPath,
+          TenantResolver.rutaSeguridad(oClaims.tenant),
+        ),
+        user    : Config.fbUser,
+        password: Config.fbPassword,
+        isqlPath: Config.isqlPath,
       );
 
-      final List<Map<String, dynamic>> lstPerm;
+      final List <Map<String, dynamic>> lstPerm;
+
       try {
         lstPerm = await oDbSeg.query(
           'SELECT PBD_NIVELX, PBD_CONECT FROM PERMISOS_BD '
@@ -51,23 +55,52 @@ Middleware resolverBaseDatos({required List<String> lstRutasConBD}) {
       }
 
       if (lstPerm.isEmpty) return _error(403, 'Sin permiso para esta base de datos');
-      final int iNivel     = (lstPerm.first['pbd_nivelx'] as num).toInt();
+      final int iNivel = (lstPerm.first['pbd_nivelx'] as num).toInt();
       final String sConect = (lstPerm.first['pbd_conect'] as String?) ?? 'F';
       if (sConect != 'T') return _error(403, 'Acceso deshabilitado a esta base de datos');
       if (iNivel != 1 && iNivel != 2) return _error(403, 'Nivel de acceso inválido');
-      if (iNivel == 2 && req.method != 'GET') return _error(403, 'Solo lectura en esta base de datos');
+      if (iNivel == 2 && req.method != 'GET') {
+        return _error(403, 'Solo lectura en esta base de datos');
+      }
 
-      return innerHandler(req.change(context: <String, Object>{
-        ...req.context,
-        'bdPath'  : '127.0.0.1:${Config.tenantsRoot}/${oClaims.tenant}/$sBaseDatos',
-        'bdNivel' : iNivel,
-        'bdNombre': sBaseDatos,
-      }));
+      final String sRutaSinPrefijo =
+          TenantResolver.rutaContable(oClaims.tenant, sBaseDatos);
+      final String sBdPath = TenantResolver.prefijoLocal(sRutaSinPrefijo);
+
+      try {
+        // El migrador está deshabilitado por flag en sincronizador_esquema.dart
+        // (§125): si Config.migradorActivo es false (default), sincronizar()
+        // retorna sin hacer nada. Cuando se reimplemente como CLI separado,
+        // este bloque queda intacto.
+        await sincronizador.sincronizar(
+          SolicitudSincronizacion(
+            rutaMaestra  : TenantResolver.prefijoLocal(Config.businessTemplate),
+            rutaDestino  : sBdPath,
+            prefijoBackup: '${oClaims.tenant}_${sBaseDatos.replaceAll(RegExp(r'\.fdb$', caseSensitive: false), '')}',
+            bestEffort   : false,
+          ),
+        );
+      } on FirebirdException catch (oError) {
+        return _error(500, 'Error al sincronizar Base de Datos: $oError');
+      }
+
+      return innerHandler(
+        req.change(
+          context: <String, Object>{
+            ...req.context,
+            'bdPath'  : sBdPath,
+            'bdNivel' : iNivel,
+            'bdNombre': sBaseDatos,
+          },
+        ),
+      );
     };
   };
 }
 
-Response _error(int s, String m) => Response(s,
-    body    : jsonEncode(<String, dynamic>{'error': m}),
-    headers : <String, String>{'Content-Type': 'application/json; charset=utf-8'});
+Response _error(int s, String m) => Response(
+      s,
+      body   : jsonEncode(<String, dynamic>{'error': m}),
+      headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'},
+    );
 

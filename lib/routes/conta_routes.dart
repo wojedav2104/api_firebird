@@ -35,6 +35,12 @@ class ContaRoutes {
     r.get('/api/conta/timbrados-propios',    _listarTimbradosPropios);
     r.post('/api/conta/timbrados-propios',   _grabarTimbradoPropio);
     r.delete('/api/conta/timbrados-propios/<servid|[0-9]+>/<identi|[0-9]+>', _borrarTimbradoPropio);
+    r.get('/api/conta/timbrados-proveedores',    _listarTimbradosProveedores);
+    r.post('/api/conta/timbrados-proveedores',   _grabarTimbradoProveedor);
+    r.delete('/api/conta/timbrados-proveedores/<servid|[0-9]+>/<identi|[0-9]+>', _borrarTimbradoProveedor);
+    r.get('/api/conta/cuentas', _listarCuentas);
+    r.post('/api/conta/cuentas', _grabarCuenta);
+    r.delete('/api/conta/cuentas/<servid|[0-9]+>/<identi|[0-9]+>', _borrarCuenta);
     return r;
   }
 
@@ -733,6 +739,110 @@ class ContaRoutes {
     return _borrarFisicoOLogico(oDb, sTabla: 'TIMBRADOS_PROP', sColServid: 'TIM_SERVID', sColIdenti: 'TIM_IDENTI', sColEstado: 'TIM_ESTADO', iServidor: iServidor, iIdenti: iIdenti);
   }
 
+  // ── TIMBRADOS PROVEEDORES ────────────────────────────────────────────
+
+  Future<Response> _listarTimbradosProveedores(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lst = await oDb.query(
+        'SELECT TIM_SERVID, TIM_IDENTI, TIM_IDEPRO, TIM_CODPRO, TIM_NOMPRO, TIM_CNPROV, '
+          'TIM_NUMERO, TIM_FECINI, TIM_FECFIN, '
+          'TIM_AFEAUF, TIM_AFEFAC, TIM_AFENCR, TIM_AFENDB, TIM_AFENRE, TIM_AFERET, '
+          'TIM_MEDGEN, TIM_ESTADO '
+        'FROM V_CONTA_ABM_TIMBRADOS_PROV WHERE TIM_SERVID = ${Config.servidorNro} ORDER BY TIM_CNPROV, TIM_NUMERO',
+      );
+      return _json(lst.map(_timbradoProveedorDesdeFila).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Map<String, dynamic> _timbradoProveedorDesdeFila(Map<String, dynamic> o) => <String, dynamic>{
+    'servidor'            : o['tim_servid'],
+    'identificador'       : o['tim_identi'],
+    'proveedor'           : o['tim_idepro'],
+    'proveedorCodigo'     : (o['tim_codpro'] ?? '').toString().trim(),
+    'proveedorNombre'     : (o['tim_nompro'] ?? '').toString(),
+    'proveedorEtiqueta'   : (o['tim_cnprov'] ?? '').toString(),
+    'numero'              : (o['tim_numero'] ?? '').toString().trim(),
+    'fechaInicio'         : _fechaFirebirdADdMmAaaa(o['tim_fecini']),
+    'fechaFin'            : _fechaFirebirdADdMmAaaa(o['tim_fecfin']),
+    'medioGeneracion'     : o['tim_medgen'],
+    'afectaAutofactura'   : (o['tim_afeauf'] == 'T') ? 'S' : 'N',
+    'afectaFactura'       : (o['tim_afefac'] == 'T') ? 'S' : 'N',
+    'afectaNotaCredito'   : (o['tim_afencr'] == 'T') ? 'S' : 'N',
+    'afectaNotaDebito'    : (o['tim_afendb'] == 'T') ? 'S' : 'N',
+    'afectaNotaRemision'  : (o['tim_afenre'] == 'T') ? 'S' : 'N',
+    'afectaRetencion'     : (o['tim_aferet'] == 'T') ? 'S' : 'N',
+    'estado'              : (o['tim_estado'] ?? 'A').toString(),
+  };
+
+  Future<Response> _grabarTimbradoProveedor(Request req) async {
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final int iProveedor = _toInt(oBody['proveedor']);
+    if (iProveedor <= 0) return _error(400, 'Proveedor es obligatorio');
+
+    final String sNumero = (oBody['numero'] as String?)?.trim() ?? '';
+    if (sNumero.length != 8 || !RegExp(r'^\d{8}$').hasMatch(sNumero)) return _error(400, 'Número de Timbrado debe tener 8 dígitos');
+    if (sNumero.compareTo('10000001') < 0 || sNumero.compareTo('99999998') > 0) {
+      return _error(400, 'Número de Timbrado fuera de rango (10000001..99999998)');
+    }
+
+    final String sFechaIni = (oBody['fechaInicio'] as String?)?.trim() ?? '';
+    if (sFechaIni.isEmpty) return _error(400, 'Fecha de Inicio es obligatoria');
+    final String sFechaFin = (oBody['fechaFin'] as String?)?.trim() ?? '';
+
+    final int iMedGen = _toInt(oBody['medioGeneracion']);
+    if (!<int>[1, 3, 6, 7].contains(iMedGen)) {
+      return _error(400, 'Medio de Generación inválido (recibido: ${oBody['medioGeneracion']})');
+    }
+
+    if (iMedGen == 7 && sFechaFin.isNotEmpty) {
+      return _error(400, 'Un timbrado de Documentos Electrónicos no debe tener Fecha de Fin');
+    }
+
+    final String sAuf = _siNoToTF(oBody['afectaAutofactura']);
+    final String sFac = _siNoToTF(oBody['afectaFactura']);
+    final String sNcr = _siNoToTF(oBody['afectaNotaCredito']);
+    final String sNdb = _siNoToTF(oBody['afectaNotaDebito']);
+    final String sNre = _siNoToTF(oBody['afectaNotaRemision']);
+    final String sRet = _siNoToTF(oBody['afectaRetencion']);
+    if (<String>[sAuf, sFac, sNcr, sNdb, sNre, sRet].every((String s) => s == 'F')) {
+      return _error(400, 'Debe afectar al menos a un tipo de documento');
+    }
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute(
+        'EXECUTE PROCEDURE SP_CONTA_GRABAR_TIMBRADOS_PROV('
+          '${Config.servidorNro}, $iIdentificador, $iProveedor, '
+          '${FirebirdService.escape(sNumero)}, '
+          '${_fechaCastSql(sFechaIni)}, '
+          '${_fechaCastSql(sFechaFin)}, '
+          "'$sAuf', '$sFac', '$sNcr', '$sNdb', '$sNre', '$sRet', "
+          '$iMedGen)',
+      );
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  Future<Response> _borrarTimbradoProveedor(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    return _borrarFisicoOLogico(oDb, sTabla: 'TIMBRADOS_PROV', sColServid: 'TIM_SERVID', sColIdenti: 'TIM_IDENTI', sColEstado: 'TIM_ESTADO', iServidor: iServidor, iIdenti: iIdenti);
+  }
+
   /// Borrado estándar del proyecto: intenta DELETE físico. Si Firebird lo rechaza por FK (el registro tiene movimientos), hace UPDATE <colEstado>='I' (baja lógica). Devuelve 200 null en ambos casos; el tipo de borrado queda registrado 
   /// en el log del server. Aplicable a toda tabla con columna *_ESTADO (D_ESTADO_FILA: A/I).
   Future<Response> _borrarFisicoOLogico(FirebirdService oDb, {required String sTabla, required String sColServid, required String sColIdenti, required String sColEstado, required int iServidor, required int iIdenti}) async {
@@ -794,5 +904,237 @@ class ContaRoutes {
   Response _json(dynamic d) => Response.ok(jsonEncode(d), headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
 
   Response _error(int s, String m) => Response(s, body: jsonEncode(<String, dynamic>{'error': m}), headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
+
+  // ── CUENTAS (Plan de Cuentas, árbol principal + alternativo) ─────────
+
+  /// GET /api/conta/cuentas?ejercicio=YYYY&sucursal=N. Lista las cuentas del (ejercicio, sucursal) actuales del tenant. Los campos de la pestaña Alternativo son independientes (árbol propio). CUE_ASENTA se devuelve como 'S'/'N'; los campos alternativos van como '' cuando NULL.
+  Future<Response> _listarCuentas(Request req) async {
+    final int iEjercicio = int.tryParse(req.url.queryParameters['ejercicio'] ?? '') ?? 0;
+    final int iSucursal  = int.tryParse(req.url.queryParameters['sucursal']  ?? '') ?? 0;
+    if (iEjercicio < 2020 || iEjercicio > DateTime.now().year) return _error(400, 'Ejercicio inválido');
+    if (iSucursal <= 0) return _error(400, 'Sucursal es obligatoria');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lst = await oDb.query(
+        'SELECT CUE_SERVID, CUE_IDENTI, CUE_ANOEJE, CUE_IDESUC, CUE_CODSUC, CUE_NOMSUC, CUE_CNSUCU, '
+          'CUE_NUMERO, CUE_NUMSUB, CUE_NOMBRE, CUE_NSNCUE, CUE_IDESUP, CUE_NNSUPE, CUE_NIVELX, CUE_ASENTA, '
+          'CUE_ALTNUM, CUE_ALTSUB, CUE_ALTSUP, CUE_IDEALS, CUE_NNALTS, CUE_ALTNIV, CUE_ALTASE, CUE_ESTADO '
+        'FROM V_CONTA_ABM_CUENTAS '
+        'WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+        'ORDER BY CUE_NUMERO, CUE_NUMSUB',
+      );
+      return _json(lst.map(_cuentaDesdeFila).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// Mapea la fila de V_CONTA_ABM_CUENTAS al JSON. Nota: la columna de vista `CUE_ALTSUP` es en realidad el CUE_ALTNOM del árbol alternativo (nombre).
+  Map<String, dynamic> _cuentaDesdeFila(Map<String, dynamic> o) => <String, dynamic>{
+    'servidor'                  : o['cue_servid'],
+    'identificador'             : o['cue_identi'],
+    'ejercicio'                 : o['cue_anoeje'],
+    'sucursal'                  : o['cue_idesuc'],
+    'sucursalCodigo'            : (o['cue_codsuc'] ?? '').toString().trim(),
+    'sucursalNombre'            : (o['cue_nomsuc'] ?? '').toString(),
+    'sucursalEtiqueta'          : (o['cue_cnsucu'] ?? '').toString(),
+    'numeroCuenta'              : (o['cue_numero'] ?? '').toString().trim(),
+    'numeroSubcuenta'           : (o['cue_numsub'] ?? '').toString().trim(),
+    'nombre'                    : (o['cue_nombre'] ?? '').toString(),
+    'etiquetaCuenta'            : (o['cue_nsncue'] ?? '').toString(),
+    'cuentaSuperior'            : o['cue_idesup'],
+    'cuentaSuperiorEtiqueta'    : (o['cue_nnsupe'] ?? '').toString(),
+    'nivel'                     : o['cue_nivelx'],
+    'asentable'                 : _siNo(o['cue_asenta']),
+    'numeroCuentaAlt'           : (o['cue_altnum'] ?? '').toString().trim(),
+    'numeroSubcuentaAlt'        : (o['cue_altsub'] ?? '').toString().trim(),
+    'nombreAlt'                 : (o['cue_altsup'] ?? '').toString(),
+    'cuentaSuperiorAlt'         : o['cue_ideals'],
+    'cuentaSuperiorAltEtiqueta' : (o['cue_nnalts'] ?? '').toString(),
+    'nivelAlt'                  : o['cue_altniv'],
+    'asentableAlt'              : (o['cue_altase'] == null) ? '' : _siNo(o['cue_altase']),
+    'estado'                    : (o['cue_estado'] ?? 'A').toString(),
+  };
+
+  bool _esFormatoCuenta(String s) => RegExp(r'^\d{1,2}(\.\d{2}){0,4}$').hasMatch(s.trim());
+
+  /// POST /api/conta/cuentas. Body: { identificador, ejercicio, sucursal, numeroCuenta, numeroSubcuenta, nombre, asentable, numeroCuentaAlt, numeroSubcuentaAlt, nombreAlt, asentableAlt }. Calcula nivel y CUE_IDESUP/CUE_IDEALS en servidor (el frontend puede pre-calcular para mostrar, pero se recalcula acá). Fuerza asentable='T' si es subcuenta. Devuelve { identificador } del registro grabado.
+  Future<Response> _grabarCuenta(Request req) async {
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final int iEjercicio = _toInt(oBody['ejercicio']);
+    final int iSucursal  = _toInt(oBody['sucursal']);
+    if (iEjercicio < 2020 || iEjercicio > DateTime.now().year) return _error(400, 'Ejercicio inválido');
+    if (iSucursal <= 0) return _error(400, 'Sucursal es obligatoria');
+
+    final String sNumeroCuenta = (oBody['numeroCuenta'] as String?)?.trim() ?? '';
+    final String sNumeroSub    = (oBody['numeroSubcuenta'] as String?)?.trim() ?? '';
+    final String sNombre       = (oBody['nombre'] as String?)?.trim() ?? '';
+    if (sNumeroCuenta.isEmpty) return _error(400, 'Número de cuenta es obligatorio');
+    if (!_esFormatoCuenta(sNumeroCuenta)) return _error(400, 'Formato de cuenta inválido (99.99.99.99.99)');
+    if (sNombre.isEmpty) return _error(400, 'Nombre es obligatorio');
+    if (sNombre.length > 40) return _error(400, 'Nombre demasiado largo (máximo 40 caracteres)');
+    if (sNumeroSub.isNotEmpty) {
+      if (!RegExp(r'^\d{5}$').hasMatch(sNumeroSub)) return _error(400, 'Número de subcuenta debe tener 5 dígitos');
+      if (int.parse(sNumeroSub) < 1) return _error(400, 'Número de subcuenta debe estar entre 00001 y 99999');
+    }
+
+    final int iGrupos = sNumeroCuenta.split('.').length;
+    final int iNivel  = iGrupos + (sNumeroSub.isNotEmpty ? 1 : 0);
+    if (iNivel > 5) return _error(400, 'La cuenta no puede superar el nivel 5');
+    if (sNumeroSub.isNotEmpty && iGrupos >= 5) return _error(400, 'No se pueden crear subcuentas de cuentas de nivel 5');
+
+    // Asentable: forzado 'T' si es subcuenta; si no, respeta lo que vino ('S'/'N' o 'T'/'F').
+    final String sAsentable = sNumeroSub.isNotEmpty ? 'T' : _siNoToTF(oBody['asentable'] ?? 'S');
+
+    // Árbol alternativo (opcional): todo o nada.
+    final String sAltNum      = (oBody['numeroCuentaAlt'] as String?)?.trim() ?? '';
+    final String sAltSub      = (oBody['numeroSubcuentaAlt'] as String?)?.trim() ?? '';
+    final String sAltNom      = (oBody['nombreAlt'] as String?)?.trim() ?? '';
+    final String sAltAsentRaw = (oBody['asentableAlt'] as String?)?.trim() ?? '';
+    final bool bTieneAlgoAlt  = sAltNum.isNotEmpty || sAltSub.isNotEmpty || sAltNom.isNotEmpty || sAltAsentRaw.isNotEmpty;
+    final bool bTieneAlt      = sAltNum.isNotEmpty;
+    if (!bTieneAlt && bTieneAlgoAlt) return _error(400, 'Debe completar el número de cuenta alternativo si completa otros campos');
+    if (bTieneAlt && sAltNom.isEmpty) return _error(400, 'Nombre de la cuenta alternativa es obligatorio');
+    if (bTieneAlt) {
+      if (!_esFormatoCuenta(sAltNum)) return _error(400, 'Formato de cuenta alternativa inválido (99.99.99.99.99)');
+      if (sAltNom.length > 40) return _error(400, 'Nombre alternativo demasiado largo (máximo 40 caracteres)');
+      if (sAltSub.isNotEmpty && !RegExp(r'^\d{5}$').hasMatch(sAltSub)) return _error(400, 'Número de subcuenta alternativo debe tener 5 dígitos');
+      if (sAltSub.isNotEmpty && int.parse(sAltSub) < 1) return _error(400, 'Número de subcuenta alternativo debe estar entre 00001 y 99999');
+    }
+
+    int?   iAltNivel = null;
+    String sAltAsent = '';
+    if (bTieneAlt) {
+      final int iAltGrupos = sAltNum.split('.').length;
+      iAltNivel = iAltGrupos + (sAltSub.isNotEmpty ? 1 : 0);
+      if (iAltNivel > 5) return _error(400, 'La cuenta alternativa no puede superar el nivel 5');
+      if (sAltSub.isNotEmpty && iAltGrupos >= 5) return _error(400, 'No se pueden crear subcuentas alternativas de cuentas de nivel 5');
+      sAltAsent = sAltSub.isNotEmpty ? 'T' : _siNoToTF(sAltAsentRaw.isEmpty ? 'S' : sAltAsentRaw);
+    }
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+
+    try {
+      // Sucursal debe existir.
+      final List<Map<String, dynamic>> lstSuc = await oDb.query(
+        'SELECT 1 FROM SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} AND SUC_IDENTI = $iSucursal',
+      );
+      if (lstSuc.isEmpty) return _error(400, 'Sucursal no existe');
+
+      // Duplicado por UQ_CUENTAS (SERVID, ANOEJE, IDESUC, NUMERO, NUMSUB).
+      final List<Map<String, dynamic>> lstDup = await oDb.query(
+        'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+        'AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuenta)} AND CUE_NUMSUB = ${FirebirdService.escape(sNumeroSub)} AND CUE_IDENTI <> $iIdentificador',
+      );
+      if (lstDup.isNotEmpty) return _error(400, 'Ya existe una cuenta con ese número y subcuenta para este ejercicio y sucursal');
+
+      // CUE_IDESUP (árbol principal).
+      int? iIdesup;
+      if (sNumeroSub.isNotEmpty) {
+        final List<Map<String, dynamic>> lstPadre = await oDb.query(
+          'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+          "AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuenta)} AND CUE_NUMSUB = '' AND CUE_IDENTI <> $iIdentificador",
+        );
+        if (lstPadre.isEmpty) return _error(400, 'Primero cree la cuenta (subcuenta vacía) antes de agregar subcuentas');
+        iIdesup = lstPadre.first['cue_identi'] as int;
+      } else if (iNivel > 1) {
+        // Algoritmo: la primera cuenta no asentable, con CUE_NUMSUB='' y nivel < iNivel, con CUE_NUMERO < nuevoNumero, ordenando hacia atrás.
+        final List<Map<String, dynamic>> lstPadre = await oDb.query(
+          'SELECT FIRST 1 CUE_IDENTI FROM CUENTAS '
+          'WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+          "AND CUE_ASENTA = 'F' AND CUE_NUMSUB = '' AND CUE_NIVELX < $iNivel "
+          'AND CUE_NUMERO < ${FirebirdService.escape(sNumeroCuenta)} AND CUE_IDENTI <> $iIdentificador '
+          'ORDER BY CUE_NUMERO DESC',
+        );
+        if (lstPadre.isEmpty) return _error(400, 'No se encontró cuenta de nivel superior para esta cuenta');
+        iIdesup = lstPadre.first['cue_identi'] as int;
+      }
+      // Si iNivel == 1: iIdesup queda null → cuenta raíz.
+
+      // CUE_IDEALS (árbol alternativo).
+      int? iIdeals;
+      if (bTieneAlt) {
+        if (sAltSub.isNotEmpty) {
+          final List<Map<String, dynamic>> lstPadreAlt = await oDb.query(
+            'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+            "AND CUE_ALTNUM = ${FirebirdService.escape(sAltNum)} AND COALESCE(CUE_ALTSUB, '') = '' AND CUE_IDENTI <> $iIdentificador",
+          );
+          if (lstPadreAlt.isEmpty) return _error(400, 'Primero cree la cuenta alternativa (subcuenta vacía) antes de agregar subcuentas');
+          iIdeals = lstPadreAlt.first['cue_identi'] as int;
+        } else if (iAltNivel! > 1) {
+          final List<Map<String, dynamic>> lstPadreAlt = await oDb.query(
+            'SELECT FIRST 1 CUE_IDENTI FROM CUENTAS '
+            'WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+            "AND CUE_ALTASE = 'F' AND COALESCE(CUE_ALTSUB, '') = '' AND COALESCE(CUE_ALTNIV, 0) < $iAltNivel "
+            'AND CUE_ALTNUM < ${FirebirdService.escape(sAltNum)} AND CUE_IDENTI <> $iIdentificador '
+            'ORDER BY CUE_ALTNUM DESC',
+          );
+          if (lstPadreAlt.isEmpty) return _error(400, 'No se encontró cuenta alternativa de nivel superior');
+          iIdeals = lstPadreAlt.first['cue_identi'] as int;
+        }
+      }
+
+      await oDb.execute(
+        'EXECUTE PROCEDURE SP_CONTA_GRABAR_CUENTA('
+          '${Config.servidorNro}, $iIdentificador, $iEjercicio, $iSucursal, '
+          '${FirebirdService.escape(sNumeroCuenta)}, ${FirebirdService.escape(sNumeroSub)}, ${FirebirdService.escape(sNombre)}, '
+          '${iIdesup == null ? 'NULL' : '$iIdesup'}, $iNivel, '
+          "'$sAsentable', "
+          '${bTieneAlt ? FirebirdService.escape(sAltNum) : 'NULL'}, '
+          '${bTieneAlt ? FirebirdService.escape(sAltSub) : 'NULL'}, '
+          '${bTieneAlt ? FirebirdService.escape(sAltNom) : 'NULL'}, '
+          '${iIdeals == null ? 'NULL' : '$iIdeals'}, '
+          '${iAltNivel == null ? 'NULL' : '$iAltNivel'}, '
+          '${bTieneAlt ? "'$sAltAsent'" : 'NULL'})',
+      );
+
+      // Si fue INSERT (identificador=0) recuperar el ID generado por el trigger para devolvérselo al frontend.
+      int iNuevoId = iIdentificador;
+      if (iNuevoId == 0) {
+        final List<Map<String, dynamic>> lstNuevo = await oDb.query(
+          'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+          'AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuenta)} AND CUE_NUMSUB = ${FirebirdService.escape(sNumeroSub)}',
+        );
+        if (lstNuevo.isNotEmpty) iNuevoId = lstNuevo.first['cue_identi'] as int;
+      }
+      return _json(<String, dynamic>{'identificador': iNuevoId});
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('E_CUENTA_CON_HIJAS_UPD')) return _error(400, 'Esta cuenta no se puede modificar porque tiene cuentas hijas');
+      if (sMsg.contains('E_PADRE_NO_EXISTE'))     return _error(400, 'La cuenta de nivel superior no existe');
+      if (sMsg.contains('E_PADRE_ASENTABLE'))     return _error(400, 'Solo las cuentas no asentables pueden tener cuentas de nivel superior');
+      if (sMsg.contains('UQ_CUENTAS') || sMsg.contains('violation of UNIQUE') || sMsg.contains('unique key')) {
+        return _error(400, 'Ya existe una cuenta con ese número y subcuenta para este ejercicio y sucursal');
+      }
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// DELETE /api/conta/cuentas/<servid>/<identi>. Si la cuenta tiene hijas (principal o alternativo), el trigger BD_CUENTAS_PROTEGE lanza E_CUENTA_CON_HIJAS_DEL y devolvemos 400 con mensaje claro. NO hace soft-delete (regla: cuenta con hijas no se borra, ni lógica ni físicamente).
+  Future<Response> _borrarCuenta(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute('DELETE FROM CUENTAS WHERE CUE_SERVID = $iServidor AND CUE_IDENTI = $iIdenti');
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      if (oError.message.contains('E_CUENTA_CON_HIJAS_DEL')) {
+        return _error(400, 'Esta cuenta no se puede eliminar porque tiene cuentas hijas');
+      }
+      if (oError.message.contains('foreign key') || oError.message.contains('FK_')) {
+        return _error(400, 'La cuenta está en uso (tiene movimientos contables) y no se puede eliminar');
+      }
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
 
 }

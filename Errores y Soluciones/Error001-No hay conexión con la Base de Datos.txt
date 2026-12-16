@@ -1,0 +1,40 @@
+
+Incidente: Error {"error":"Error de base de datos"} (HTTP 500) en POST /api/auth/login
+
+
+1. Síntoma
+==============================================================================================================================================
+Al intentar iniciar sesión mediante /api/auth/login, la API devolvía un código 500 con el mensaje genérico {"error":"Error de base de datos"}, incluso ingresando credenciales válidas.
+
+
+2. Causa Raíz
+==============================================================================================================================================
+El problema se originó por la combinación de dos bloqueos de permisos en el VPS al ejecutarse la tarea automática de migración/respaldo (gbak) dentro del flujo de login:
+
+a) Permisos de grupo en Linux: El servicio de la API se ejecuta bajo el usuario dart-api, el cual no pertenecía al grupo propietario (firebird) del directorio de respaldos (/var/lib/firebird/vs_conta/backups).
+
+b) Aislamiento (sandboxing) en systemd: El archivo /etc/systemd/system/dart_api.service tenía activado ProtectSystem=strict y restringía la escritura únicamente a ReadWritePaths=/opt/apis. Esto bloqueaba a nivel de kernel cualquier intento de escribir archivos .fbk fuera de /opt/apis, sin importar los permisos chmod/chown del sistema de archivos.
+
+
+3. Solución Aplicada
+==============================================================================================================================================
+a) Agregar el usuario de la API al grupo firebird:
+usermod -aG firebird dart-api
+
+b) Habilitar la ruta de respaldos en systemd:
+En /etc/systemd/system/dart_api.service (o mediante systemctl edit dart_api.service), incluir el directorio de backups en ReadWritePaths:
+[Service]
+ReadWritePaths=/opt/apis /var/lib/firebird/vs_conta/backups
+
+c) Recargar configuración y reiniciar el servicio:
+systemctl daemon-reload
+systemctl restart dart_api.service
+
+
+4. Recomendaciones Preventivas
+==============================================================================================================================================
+• Despliegues (deploy.sh): Verificar que el script de despliegue no sobrescriba /etc/systemd/system/dart_api.service sin incluir /var/lib/firebird/vs_conta/backups en ReadWritePaths.
+
+• Diagnóstico rápido: Ante cualquier error 500 genérico en la API, inspeccionar la excepción real ejecutando:
+journalctl -u dart_api.service -n 50 --no-pager
+

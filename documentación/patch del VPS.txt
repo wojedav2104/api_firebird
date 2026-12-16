@@ -1,0 +1,40 @@
+PASOS PARA EJECUTAR EL PATCH QUE ENTREGA Z.AI EN EL VPS
+================================================================================================================================================
+1. Subir el archivo patch al VPS, en la carpeta /tmp/
+
+2. Escribir en el VPS:
+   cd /opt/apis
+   git status
+   (si GitHub no está actualizado entonces actualizarlo con git commit y git push)
+
+3. Aplicar el parche:
+   git apply --check /tmp/hito3c_migracion_best_effort.patch   # dry-run, no escribe nada
+   NOTA: Si el --check falló, escribir: git status y resolverlo antes de continuar
+
+   git apply /tmp/hito3c_migracion_best_effort.patch
+   git diff --stat
+
+   NOTA: Si hay problemas, git checkout -- deshacerá el apply por completo
+
+4. Analizar y si está todo bien, subir los cambios a GitHub
+   dart analyze                 # tiene que dar cero errores
+   git add "documentación/VPS.txt" lib/application/firebird_auth_service.dart lib/db/migrador_esquema.dart
+   git commit -m "Hito 3c: migración best-effort + protocolo de prueba en VPS.txt"
+   git push
+
+5. Realizar el deploy para que se actualice la API con los nuevos cambios:
+   sudo bash deploy.sh
+
+6. Verificar que el patch funciona correctamente:
+   journalctl -u dart_api.service -n 20 --no-pager
+   (Y hacer un login con las credenciales correctas en la aplicación web)
+
+7. Verificar que un master roto ya no tumba al login:
+   chown root:root /var/lib/firebird/vs_conta/modelos/seguridad_master.fdb
+
+   # → login desde la app: TIENE que funcionar
+   journalctl -u dart_api.service | grep MIGRACION
+
+   #   → "[MIGRACION] WARNING: el modelo no se pudo sincronizar ... el login continúa"
+   chown firebird:firebird /var/lib/firebird/vs_conta/modelos/seguridad_master.fdb
+

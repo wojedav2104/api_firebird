@@ -6,6 +6,7 @@
 #
 set -euo pipefail
 
+
 # ── Configuración ──────────────────────────────────────────────────────────
 SERVICIO="dart_api.service"
 DIR_APIS="/opt/apis"
@@ -119,11 +120,17 @@ if [ "$SKIP_ANALYZE" -eq 0 ]; then
   ANALYZE_RC=$?
   set -e
   echo "$ANALYZE_OUT" | tail -20
-  if [ "$ANALYZE_RC" -ne 0 ]; then
-    error "dart analyze falló (rc=$ANALYZE_RC). Servicio intacto."
+  # rc=1 (errores), rc=3 (errores + warnings) → bloquean.
+  # rc=2 (solo warnings) → NO bloquea, los warnings no rompen el runtime.
+  if [ "$ANALYZE_RC" -eq 1 ] || [ "$ANALYZE_RC" -eq 3 ]; then
+    error "dart analyze encontró errores (rc=$ANALYZE_RC). Servicio intacto."
     exit 1
   fi
-  ok "Analyze OK"
+  if [ "$ANALYZE_RC" -eq 2 ]; then
+    aviso "Analyze con warnings (rc=2). Deploy continúa."
+  else
+    ok "Analyze OK"
+  fi
 else
   aviso "Analyze salteado (--skip-analyze)"
 fi

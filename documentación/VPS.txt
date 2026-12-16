@@ -12,34 +12,25 @@ REINICIAR EL SERVICIO DE FIREBIRD
 ========================================================================================================================
 systemctl restart firebird.service
 
-OJO (lección del 2026-12-11): esa línea reinicia al GUARDIÁN (fbguard), no al
-servidor (fbserver) que ya está corriendo. El fbserver viejo sobrevive y conserva
-la configuración con la que ARRANCÓ (DatabaseAccess incluido): editar firebird.conf
-y hacer solo systemctl restart NO aplica el cambio. Para reiniciar de verdad:
-
-  systemctl stop firebird.service
-  pkill -x fbguard 2>/dev/null; pkill -x fbserver 2>/dev/null; sleep 2
-  ss -tlnp | grep 3050        # tiene que quedar VACÍO (nada escucha)
-  systemctl start firebird.service
-  ps -o pid,lstart,args -C fbserver   # lstart de HOY = configuración nueva cargada
-
-
 
 ESTRUCTURA DEL ÁRBOL DE LA APLICACIÓN API_SERVER (usada para conectar la aplicación Flutter con Firebird 2.5.9)
 ========================================================================================================================
 root@vps3832812:~# cd /opt/apis
-root@vps3832812:/opt/apis# tree
+root@vps3832812:/opt/apis# tree --dirsfirst
 .
-├── api_server
+├── backups
+│   ├── api_server.bak.20261211_015101
+│   └── api_server.bak.20261211_020919
 ├── bin
 │   └── server.dart
-├── deploy.sh
+├── documentación
+│   └── VPS.txt
 ├── lib
 │   ├── application
 │   │   ├── auth_middleware.dart
 │   │   ├── auth_service.dart
 │   │   ├── firebird_auth_service.dart
-│   │   ├── firebird_auth_service_ant.dart
+│   │   ├── resolver_base_datos.dart
 │   │   └── tenant_resolver.dart
 │   ├── config
 │   │   └── config.dart
@@ -49,14 +40,18 @@ root@vps3832812:/opt/apis# tree
 │   │   ├── jwt_service.dart
 │   │   └── password_hasher.dart
 │   ├── routes
-│   │   └── auth_routes.dart
+│   │   ├── auth_routes.dart
+│   │   └── conta_routes.dart
 │   └── server.dart
+├── tool
+│   ├── cambiar_password.dart
+│   └── crear_usuario.dart
+├── api_server
+├── deploy.sh
 ├── pubspec.lock
-├── pubspec.yaml
-└── tool
-    └── crear_usuario.dart
+└── pubspec.yaml
 
-8 directories, 17 files
+10 directories, 22 files
 
 
 ESTRUCTURA DEL ÁRBOL DE LAS BASES DE DATOS DE LOS CLIENTES (incluidos los modelos)
@@ -74,24 +69,39 @@ root@vps3832812:/var/lib/firebird/vs_conta# tree
 │   │   └── seguridad.fdb
 │   ├── cluny
 │   │   ├── asuncion.fdb
+│   │   ├── comedor.fdb
+│   │   ├── consolidado.fdb
 │   │   ├── pozocolorado.fdb
 │   │   └── seguridad.fdb
 │   ├── psamaniego
+│   │   ├── patricia.fdb
 │   │   └── seguridad.fdb
 │   └── rsanchez
 │       └── seguridad.fdb
+├── marangatu
+│   └── cluny
 └── modelos
+    ├── config.json
     ├── conta_master.fdb
-    ├── seguridad_master.SQL
-    └── seguridad_master.fdb
+    ├── conta_master.sql
+    ├── seguridad_master.fdb
+    └── seguridad_master.sql
 
-11 directories, 9 files
+13 directories, 14 files
 
 
 COMPILAR Y EJECUTAR (para que Chrome se pueda conectar a las bases de datos del VPS)
 ========================================================================================================================
 cd D:\Flutter_aplicaciones\vs_conta
 flutter run -d chrome --dart-define=API_BASE_URL=https://www.vanguardiasystems.net/api --web-port=5000
+
+NOTA: --web-port=5000 es para que siempre se conecte al puerto 5000 y funcionen las shared preferences
+
+
+COMPILAR Y EJECUTAR (para que una aplicación Windows se pueda conectar a las bases de datos del VPS)
+========================================================================================================================
+cd D:\Flutter_aplicaciones\vs_conta
+flutter run -d windows --dart-define=API_BASE_URL=https://www.vanguardiasystems.net/api --web-port=5000
 
 NOTA: --web-port=5000 es para que siempre se conecte al puerto 5000 y funcionen las shared preferences
 
@@ -108,13 +118,18 @@ VARIABLES DEL ENTORNO USADAS POR LA API
 /etc/dart-api/env
 
 
-COMPILAR LA API SIN INTERRUMPIR EL SERVICIO
+COMPILAR PARA CREAR EL EJECUTABLE: api_server, Y REINICIAR EL SERVICIO. YA FUNCIONARÁ LA API CON TODOS SUS CAMBIOS
 ========================================================================================================================
 cd /opt/apis
-dart compile exe bin/server.dart -o api_server.new
-mv api_server.new api_server
-systemctl restart dart_api.service
-systemctl status dart_api.service
+
+sudo ./deploy.sh
+
+
+PARA CONOCER LA CANTIDAD TOTAL DE BACKUPS DE api_server EN EL DIRECTORIO /opt/apis/backups
+========================================================================================================================
+ls -1 /opt/apis/backups/api_server.bak.* 2>/dev/null | wc -l
+
+NOTA: La variable MAX_BACKUPS=30 del archivo deploy.sh indica la cantidad máxima de backups que se pueden tener de api_server
 
 
 GIT DE API_SERVER
@@ -126,38 +141,35 @@ git commit -m "Mi comentario aquí"
 git push
 
 
-MIGRACIONES DE ESQUEMA (HITO 3)
+ELIMINAR UN DIRECTORIO .GIT
 ========================================================================================================================
-Los scripts numerados (migraciones/seguridad/000N_descripcion.sql, en UTF-8) son la fuente
-de verdad de la estructura de seguridad.fdb. Cada BD guarda su versión en ESQUEMA_VERSION.
-
-Al hacer login con credenciales válidas, la API aplica los scripts pendientes a la BD del
-tenant y al seguridad_master.fdb. ANTES de aplicar deja un respaldo gbak en
-/var/lib/firebird/vs_conta/backups/seguridad_<tenant>_<fecha>.fbk (en la raíz de backups/,
-no en las subcarpetas). Un cambio de estructura = crear 000N_xxx.sql + commit + push +
-deploy.sh; el primer login de cada tenant lo aplica solo.
-
-Verificar:  journalctl -u dart_api.service | grep MIGRACION
+cd /var/lib/firebird/vs_conta/modelos
+rm -rf .git
 
 
-PROTOCOLO DE PRUEBA ANTES DE UNA MIGRACION NUEVA (HITO 3C)
+AGREGAR UN USUARIO A LA BASE DE DATOS
 ========================================================================================================================
-Probar SIEMPRE un 000N nuevo sobre una copia restaurada de un respaldo, nunca directo
-sobre las BD vivas (lección del 2026-12-11: un script o un permiso malo puede dejar a
-todos los usuarios fuera). La copia debe vivir dentro de /var/lib/firebird/vs_conta
-(lo exige DatabaseAccess = Restrict) y su dueño debe ser firebird:
+crear_usuario --tenant NombreDelTenant --username NombreDelUsuario --password Contraseña --email EmailUsuario --basedatos BaseDatosInicial 
+--admin EsAdministrador
 
-  mkdir -p /var/lib/firebird/vs_conta/pruebas
-  chown firebird:firebird /var/lib/firebird/vs_conta/pruebas
-  source /etc/dart-api/env
-  env ISC_USER="$FB_USER" ISC_PASSWORD="$FB_PASSWORD" /opt/firebird/bin/gbak -b 127.0.0.1:/var/lib/firebird/vs_conta/databases/cluny/seguridad.fdb /var/lib/firebird/vs_conta/pruebas/sonda.fbk
-  env ISC_USER="$FB_USER" ISC_PASSWORD="$FB_PASSWORD" /opt/firebird/bin/gbak -c /var/lib/firebird/vs_conta/pruebas/sonda.fbk 127.0.0.1:/var/lib/firebird/vs_conta/pruebas/seguridad_prueba.fdb
-  { printf 'SET BAIL ON;\n'; cat /opt/apis/migraciones/seguridad/000N_xxx.sql; printf '\nQUIT;\n'; } | env ISC_USER="$FB_USER" ISC_PASSWORD="$FB_PASSWORD" /opt/firebird/bin/isql -q 127.0.0.1:/var/lib/firebird/vs_conta/pruebas/seguridad_prueba.fdb
 
-Verificar los objetos que crea el script directamente en la copia (ESQUEMA_VERSION solo
-lo actualiza el migrador, no el script). Verde → git add/commit/push + deploy.sh; el
-primer login de cada tenant lo aplica solo. Desde el hito 3c, un fallo de migración NO
-bloquea el login: queda como [MIGRACION] WARNING en el journal y se reintenta en el
-login siguiente.
+CAMBIAR EL PASSWORD DE UN USUARIO DE LA BASE DE DATOS
+========================================================================================================================
+cambiar_password --tenant NombreDelTenant --username NombreDelUsuario --password NuevoPassword
 
-  rm -f /var/lib/firebird/vs_conta/pruebas/seguridad_prueba.fdb /var/lib/firebird/vs_conta/pruebas/sonda.fbk
+
+CAMBIAR EL PROPIETARIO DE TODOS LOS ARCHIVOS DE UN DIRECTORIO
+========================================================================================================================
+cd /var/lib/firebird/vs_conta/modelos
+
+sudo chown firebird:firebird *
+
+
+CAMBIAR LA ESTRUCTURA DE LA BASE DE DATOS seguridad.fdb DEL TENANT
+========================================================================================================================
+
+
+
+
+
+

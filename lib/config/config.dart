@@ -41,6 +41,12 @@ class Config {
   /// Raíz de los archivos generados por Marangatú: <raíz>/<tenant>/. La carpeta del tenant la crea el módulo de generación de Marangatú cuando se implemente; CONFIGURACIÓN solo guarda la ruta calculada en CON_CARMAR. Configurable con MARANGATU_ROOT.
   static String get marangatuRoot => Platform.environment['MARANGATU_ROOT'] ?? '/var/lib/firebird/vs_conta/marangatu';
 
+  /// true si el migrador automático de esquema está activo. Default false
+  /// (deshabilitado) porque Firebird 2.5 crashea con el DDL masivo de vistas
+  /// (§123). Se puede activar por env var MIGRADOR_ACTIVO=true cuando se
+  /// reimplemente como CLI separado.
+  static bool get migradorActivo =>
+      (Platform.environment['MIGRADOR_ACTIVO'] ?? 'false').toLowerCase() == 'true';
 
   /// Secreto para firmar los JWT de acceso. Sin valor por defecto a propósito: si falta en el entorno, la API no arranca (mismo criterio que FB_PASSWORD). Se exigen 32 caracteres o más para que HS256 sea criptográficamente
   /// seguro. Se define en el servicio de systemd, nunca en el código.
