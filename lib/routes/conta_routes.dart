@@ -957,7 +957,34 @@ class ContaRoutes {
     'estado'                    : (o['cue_estado'] ?? 'A').toString(),
   };
 
-  bool _esFormatoCuenta(String s) => RegExp(r'^\d{1,2}(\.\d{2}){0,4}$').hasMatch(s.trim());
+  bool _esFormatoCuenta(String s) => RegExp(r'^(?:\d{2}| ?\d)(?:\.\d{2}){0,4}$').hasMatch(s.trim());
+
+  /// Normaliza el número de cuenta (opción 1). Igual que el trigger BIU_CUENTAS_NORMALIZA.
+  String _normalizarNumeroCuenta(String sValor) {
+    final String s = sValor.trim();
+    if (s.isEmpty) return s;
+    final int iPunto = s.indexOf('.');
+    final String sG1    = (iPunto >= 0) ? s.substring(0, iPunto) : s;
+    final String sResto = (iPunto >= 0) ? s.substring(iPunto)    : '';
+    if (sG1.length == 1) return ' $sG1$sResto';
+    if (sG1.length == 2 && sG1.startsWith('0')) return ' ${sG1.substring(1)}$sResto';
+    return s;
+  }
+
+  /// Normaliza el nombre de la cuenta según el flag asentable:
+  ///   · asentable='F' (no asentable) → MAYÚSCULAS
+  ///   · asentable='T' (asentable)    → formato propio (Title Case: cada palabra, primera letra mayúscula, resto minúscula)
+  /// Palabras = separadas por espacios. "I.V.A." se convierte en "I.v.a." (literal, sin preservar acrónimos). Convención de aplicación: si se edita directo en BD no se re-formatea.
+  String _normalizarNombreCuenta(String sNombre, String sAsentableTF) {
+    final String s = sNombre.trim();
+    if (s.isEmpty) return s;
+    if (sAsentableTF == 'F') return s.toUpperCase();
+    final List<String> listPalabras = s.split(' ');
+    return listPalabras.map((String sP) {
+      if (sP.isEmpty) return sP;
+      return sP[0].toUpperCase() + sP.substring(1).toLowerCase();
+    }).join(' ');
+  }
 
   /// POST /api/conta/cuentas. Body: { identificador, ejercicio, sucursal, numeroCuenta, numeroSubcuenta, nombre, asentable, numeroCuentaAlt, numeroSubcuentaAlt, nombreAlt, asentableAlt }. Calcula nivel y CUE_IDESUP/CUE_IDEALS en servidor (el frontend puede pre-calcular para mostrar, pero se recalcula acá). Fuerza asentable='T' si es subcuenta. Devuelve { identificador } del registro grabado.
   Future<Response> _grabarCuenta(Request req) async {
@@ -982,17 +1009,24 @@ class ContaRoutes {
       if (int.parse(sNumeroSub) < 1) return _error(400, 'Número de subcuenta debe estar entre 00001 y 99999');
     }
 
-    final int iGrupos = sNumeroCuenta.split('.').length;
+    final String sNumeroCuentaNorm = _normalizarNumeroCuenta(sNumeroCuenta);
+
+    final int iGrupos = sNumeroCuentaNorm.split('.').length;
     final int iNivel  = iGrupos + (sNumeroSub.isNotEmpty ? 1 : 0);
+
     if (iNivel > 5) return _error(400, 'La cuenta no puede superar el nivel 5');
     if (sNumeroSub.isNotEmpty && iGrupos >= 5) return _error(400, 'No se pueden crear subcuentas de cuentas de nivel 5');
 
     // Asentable: forzado 'T' si es subcuenta; si no, respeta lo que vino ('S'/'N' o 'T'/'F').
     final String sAsentable = sNumeroSub.isNotEmpty ? 'T' : _siNoToTF(oBody['asentable'] ?? 'S');
 
+    // Nombre normalizado según asentable (mayúsculas si no asentable, Title Case si asentable).
+    final String sNombreNorm = _normalizarNombreCuenta(sNombre, sAsentable);
+
     // Árbol alternativo (opcional): todo o nada.
-    final String sAltNum      = (oBody['numeroCuentaAlt'] as String?)?.trim() ?? '';
+    final String sAltNum      = _normalizarNumeroCuenta((oBody['numeroCuentaAlt'] as String?)?.trim() ?? '');
     final String sAltSub      = (oBody['numeroSubcuentaAlt'] as String?)?.trim() ?? '';
+
     final String sAltNom      = (oBody['nombreAlt'] as String?)?.trim() ?? '';
     final String sAltAsentRaw = (oBody['asentableAlt'] as String?)?.trim() ?? '';
     final bool bTieneAlgoAlt  = sAltNum.isNotEmpty || sAltSub.isNotEmpty || sAltNom.isNotEmpty || sAltAsentRaw.isNotEmpty;
@@ -1015,6 +1049,7 @@ class ContaRoutes {
       if (sAltSub.isNotEmpty && iAltGrupos >= 5) return _error(400, 'No se pueden crear subcuentas alternativas de cuentas de nivel 5');
       sAltAsent = sAltSub.isNotEmpty ? 'T' : _siNoToTF(sAltAsentRaw.isEmpty ? 'S' : sAltAsentRaw);
     }
+    final String sAltNomNorm = bTieneAlt ? _normalizarNombreCuenta(sAltNom, sAltAsent) : '';
 
     final int iIdentificador = _toInt(oBody['identificador']);
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
@@ -1029,7 +1064,7 @@ class ContaRoutes {
       // Duplicado por UQ_CUENTAS (SERVID, ANOEJE, IDESUC, NUMERO, NUMSUB).
       final List<Map<String, dynamic>> lstDup = await oDb.query(
         'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
-        'AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuenta)} AND CUE_NUMSUB = ${FirebirdService.escape(sNumeroSub)} AND CUE_IDENTI <> $iIdentificador',
+        'AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuentaNorm)} AND CUE_NUMSUB = ${FirebirdService.escape(sNumeroSub)} AND CUE_IDENTI <> $iIdentificador',
       );
       if (lstDup.isNotEmpty) return _error(400, 'Ya existe una cuenta con ese número y subcuenta para este ejercicio y sucursal');
 
@@ -1037,8 +1072,8 @@ class ContaRoutes {
       int? iIdesup;
       if (sNumeroSub.isNotEmpty) {
         final List<Map<String, dynamic>> lstPadre = await oDb.query(
-          'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
-          "AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuenta)} AND CUE_NUMSUB = '' AND CUE_IDENTI <> $iIdentificador",
+        'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+        'AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuentaNorm)} AND CUE_NUMSUB = ${FirebirdService.escape(sNumeroSub)} AND CUE_IDENTI <> $iIdentificador',
         );
         if (lstPadre.isEmpty) return _error(400, 'Primero cree la cuenta (subcuenta vacía) antes de agregar subcuentas');
         iIdesup = lstPadre.first['cue_identi'] as int;
@@ -1062,7 +1097,7 @@ class ContaRoutes {
         if (sAltSub.isNotEmpty) {
           final List<Map<String, dynamic>> lstPadreAlt = await oDb.query(
             'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
-            "AND CUE_ALTNUM = ${FirebirdService.escape(sAltNum)} AND COALESCE(CUE_ALTSUB, '') = '' AND CUE_IDENTI <> $iIdentificador",
+            'AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuentaNorm)} AND CUE_NUMSUB = ${FirebirdService.escape(sNumeroSub)} AND CUE_IDENTI <> $iIdentificador',
           );
           if (lstPadreAlt.isEmpty) return _error(400, 'Primero cree la cuenta alternativa (subcuenta vacía) antes de agregar subcuentas');
           iIdeals = lstPadreAlt.first['cue_identi'] as int;
@@ -1082,12 +1117,12 @@ class ContaRoutes {
       await oDb.execute(
         'EXECUTE PROCEDURE SP_CONTA_GRABAR_CUENTA('
           '${Config.servidorNro}, $iIdentificador, $iEjercicio, $iSucursal, '
-          '${FirebirdService.escape(sNumeroCuenta)}, ${FirebirdService.escape(sNumeroSub)}, ${FirebirdService.escape(sNombre)}, '
+          '${FirebirdService.escape(sNumeroCuenta)}, ${FirebirdService.escape(sNumeroSub)}, ${FirebirdService.escape(sNombreNorm)}, '
           '${iIdesup == null ? 'NULL' : '$iIdesup'}, $iNivel, '
           "'$sAsentable', "
           '${bTieneAlt ? FirebirdService.escape(sAltNum) : 'NULL'}, '
           '${bTieneAlt ? FirebirdService.escape(sAltSub) : 'NULL'}, '
-          '${bTieneAlt ? FirebirdService.escape(sAltNom) : 'NULL'}, '
+          '${bTieneAlt ? FirebirdService.escape(sAltNomNorm) : 'NULL'}, '
           '${iIdeals == null ? 'NULL' : '$iIdeals'}, '
           '${iAltNivel == null ? 'NULL' : '$iAltNivel'}, '
           '${bTieneAlt ? "'$sAltAsent'" : 'NULL'})',
@@ -1097,8 +1132,8 @@ class ContaRoutes {
       int iNuevoId = iIdentificador;
       if (iNuevoId == 0) {
         final List<Map<String, dynamic>> lstNuevo = await oDb.query(
-          'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
-          'AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuenta)} AND CUE_NUMSUB = ${FirebirdService.escape(sNumeroSub)}',
+        'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+        'AND CUE_NUMERO = ${FirebirdService.escape(sNumeroCuentaNorm)} AND CUE_NUMSUB = ${FirebirdService.escape(sNumeroSub)} AND CUE_IDENTI <> $iIdentificador',
         );
         if (lstNuevo.isNotEmpty) iNuevoId = lstNuevo.first['cue_identi'] as int;
       }
