@@ -44,6 +44,9 @@ class ContaRoutes {
     r.get('/api/conta/cuentas-asignadas', _listarCuentasAsignadas);
     r.post('/api/conta/cuentas-asignadas', _grabarCuentaAsignada);
     r.delete('/api/conta/cuentas-asignadas/<servid|[0-9]+>/<identi|[0-9]+>', _borrarCuentaAsignada);
+    r.get('/api/conta/asientos', _listarAsientos);
+    r.post('/api/conta/asientos', _grabarAsiento);
+    r.delete('/api/conta/asientos/<servid|[0-9]+>/<identi|[0-9]+>', _borrarAsiento);
     return r;
   }
 
@@ -875,6 +878,13 @@ class ContaRoutes {
     return int.tryParse(v.toString()) ?? 0;
   }
 
+  double _toDouble(dynamic v) {
+    if (v == null) return 0;
+    if (v is double) return v;
+    if (v is num) return v.toDouble();
+    return double.tryParse(v.toString().trim().replaceAll(',', '.')) ?? 0;
+  }
+
   String _siNoToTF(dynamic v) {
     final String s = (v ?? '').toString().toUpperCase();
     return (s == 'SI' || s == 'S' || s == 'T' || s == 'TRUE' || s == '1') ? 'T' : 'F';
@@ -1313,6 +1323,216 @@ class ContaRoutes {
       await oDb.execute('DELETE FROM CUENTAS_ASIG WHERE CUA_SERVID = $iServidor AND CUA_IDENTI = $iIdenti');
       return _json(null);
     } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  // ── ASIENTOS (Cabecera + Detalle) ─────────────────────────────────────
+
+  /// GET /api/conta/asientos. Lista los asientos del tenant (V_CONTA_ABM_ASIENTOS) y, en la clave 'detalles' de cada uno, sus filas de V_CONTA_ASIENTOSDET ordenadas por ASI_IDENTI.
+  /// Los comentarios se leen con CAST a VARCHAR para que un BLOB de texto no vuelva como id de blob (isql corre con SET BLOB 1).
+  Future<Response> _listarAsientos(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lstCab = await oDb.query(
+        'SELECT ASC_SERVID, ASC_IDENTI, ASC_ANOEJE, ASC_IDESUC, ASC_CODSUC, ASC_NOMSUC, ASC_CNSUCU, ASC_FECHAX, ASC_NUMERO, '
+        'CAST(ASC_COMENT AS VARCHAR(500)) AS ASC_COMENT '
+        'FROM V_CONTA_ABM_ASIENTOS WHERE ASC_SERVID = ${Config.servidorNro} ORDER BY ASC_ANOEJE DESC, ASC_CODSUC, ASC_NUMERO',
+      );
+      final List<Map<String, dynamic>> lstDet = await oDb.query(
+        'SELECT ASI_SERVID, ASI_IDENTI, ASI_IDECAB, ASI_IDECUE, ASI_NUMCUE, ASI_NUMSUB, ASI_NOMCUE, ASI_DEBEXX, ASI_HABERX, '
+        'CAST(ASI_COMENT AS VARCHAR(500)) AS ASI_COMENT '
+        'FROM V_CONTA_ASIENTOSDET WHERE ASI_SERVID = ${Config.servidorNro} ORDER BY ASI_IDECAB, ASI_IDENTI',
+      );
+      final Map<int, List<Map<String, dynamic>>> mapDetalles = <int, List<Map<String, dynamic>>>{};
+      for (final Map<String, dynamic> oDet in lstDet) {
+        mapDetalles.putIfAbsent(_toInt(oDet['asi_idecab']), () => <Map<String, dynamic>>[]).add(_asientoDetalleDesdeFila(oDet));
+      }
+      return _json(lstCab.map((Map<String, dynamic> o) => _asientoDesdeFila(o, mapDetalles[_toInt(o['asc_identi'])] ?? <Map<String, dynamic>>[])).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// Mapea la fila de V_CONTA_ABM_ASIENTOS al JSON: datos de cabecera (mismo estilo que cuentas-asignadas) + fecha, número, comentarios y la lista 'detalles'.
+  Map<String, dynamic> _asientoDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles) {
+    return <String, dynamic>{
+      'servidor'         : o['asc_servid'],
+      'identificador'    : o['asc_identi'],
+      'ejercicio'        : o['asc_anoeje'],
+      'sucursal'         : o['asc_idesuc'],
+      'sucursalCodigo'   : (o['asc_codsuc'] ?? '').toString().trim(),
+      'sucursalNombre'   : (o['asc_nomsuc'] ?? '').toString(),
+      'sucursalEtiqueta' : (o['asc_cnsucu'] ?? '').toString(),
+      'fecha'            : _fechaFirebirdADdMmAaaa(o['asc_fechax']),
+      'numero'           : _toInt(o['asc_numero']),
+      'comentarios'      : (o['asc_coment'] ?? '').toString().trim(),
+      'detalles'         : listDetalles,
+    };
+  }
+
+  /// Mapea la fila de V_CONTA_ASIENTOSDET al JSON del detalle. 'cuenta' es el ID de la cuenta (ASI_IDECUE) y 'concepto' es el texto libre de la fila (ASI_COMENT).
+  Map<String, dynamic> _asientoDetalleDesdeFila(Map<String, dynamic> o) {
+    return <String, dynamic>{
+      'servidor'         : o['asi_servid'],
+      'identificador'    : o['asi_identi'],
+      'cuenta'           : o['asi_idecue'],
+      'numeroCuenta'     : (o['asi_numcue'] ?? '').toString().trim(),
+      'numeroSubcuenta'  : (o['asi_numsub'] ?? '').toString().trim(),
+      'nombreCuenta'     : (o['asi_nomcue'] ?? '').toString(),
+      'debe'             : _toDouble(o['asi_debexx']),
+      'haber'            : _toDouble(o['asi_haberx']),
+      'concepto'         : (o['asi_coment'] ?? '').toString().trim(),
+    };
+  }
+
+  /// POST /api/conta/asientos. Body: { identificador, ejercicio, sucursal, fecha (dd/mm/aaaa), comentarios, detalles: [ { cuenta, debe, haber, concepto } ] }.
+  /// Validaciones (spec 02_02): ejercicio 2020..año actual; sucursal existente; fecha dentro del ejercicio (hasta hoy si el ejercicio es el actual); comentarios hasta 500 y concepto hasta 60;
+  /// al menos una fila de detalle; por fila cuenta > 0 e importe en un solo lado (Debe o Haber) mayor que cero; suma del Debe exactamente igual a la suma del Haber y ambas > 0; cada cuenta debe existir en el Plan asentable del mismo servidor + ejercicio + sucursal.
+  /// Cabecera con SP_CONTA_GRABAR_ASIENTOSCAB: al crear se pasa ASC_NUMERO = 0 y el trigger de ASIENTOSCAB asigna el número; al modificar se conserva el número actual.
+  /// Detalles: al modificar se borran los previos y se insertan los nuevos con SP_CONTA_GRABAR_ASIENTOSDET; todo va en un solo script con SET BAIL ON (todo-o-nada). Devuelve { identificador, numero }.
+  Future<Response> _grabarAsiento(Request req) async {
+
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+    final int iEjercicio     = _toInt(oBody['ejercicio']);
+    final int iSucursal      = _toInt(oBody['sucursal']);
+
+    if (iIdentificador < 0) return _error(400, 'Identificador inválido');
+    if (iEjercicio < 2020 || iEjercicio > DateTime.now().year) return _error(400, 'Ejercicio inválido');
+    if (iSucursal <= 0) return _error(400, 'Sucursal es obligatoria');
+
+    // Fecha en formato dd/mm/aaaa y sin desbordes (DateTime.parse normaliza los días fuera de rango).
+    final RegExpMatch? oMatchFecha = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch((oBody['fecha'] as String?)?.trim() ?? '');
+    if (oMatchFecha == null) return _error(400, 'Fecha inválida (dd/mm/aaaa)');
+    final int iDia = int.parse(oMatchFecha.group(1)!);
+    final int iMes = int.parse(oMatchFecha.group(2)!);
+    final int iAno = int.parse(oMatchFecha.group(3)!);
+    final DateTime? fFecha = DateTime.tryParse('${iAno.toString().padLeft(4, '0')}-${iMes.toString().padLeft(2, '0')}-${iDia.toString().padLeft(2, '0')}');
+    if (fFecha == null || fFecha.day != iDia || fFecha.month != iMes || fFecha.year != iAno) return _error(400, 'Fecha inválida (dd/mm/aaaa)');
+
+    // La fecha debe estar dentro del ejercicio: desde el 01/01 del ejercicio hasta hoy (ejercicio actual) o hasta el 31/12 del ejercicio (ejercicio anterior).
+    final DateTime fDesde = DateTime(iEjercicio, 1, 1);
+    final DateTime fHasta = (iEjercicio == DateTime.now().year) ? DateTime.now() : DateTime(iEjercicio, 12, 31);
+    if (fFecha.isBefore(fDesde) || fFecha.isAfter(fHasta)) {
+      return _error(400, 'La fecha debe estar dentro del ejercicio $iEjercicio (entre el 01/01/$iEjercicio y el 31/12/$iEjercicio, o la fecha de hoy si es el ejercicio actual)');
+    }
+
+    final String sComentarios = ((oBody['comentarios'] ?? oBody['comentario']) as String?)?.trim() ?? '';
+    if (sComentarios.length > 500) return _error(400, 'Comentarios demasiado largos (máximo 500 caracteres)');
+
+    final List<dynamic> listFilas = (oBody['detalles'] is List) ? (oBody['detalles'] as List<dynamic>) : <dynamic>[];
+    if (listFilas.isEmpty) return _error(400, 'Debes ingresar al menos una fila de detalle');
+
+    // Los importes se manejan como enteros en diezmilésimas (NUMERIC(18,4)) para comparar las sumas sin ruido de punto flotante.
+    final List<Map<String, dynamic>> listDetalles = <Map<String, dynamic>>[];
+    int iTotalDebe  = 0;
+    int iTotalHaber = 0;
+    for (final dynamic oFila in listFilas) {
+      if (oFila is! Map) return _error(400, 'Detalle inválido');
+      final int iCuenta      = _toInt(oFila['cuenta']);
+      final int iDebe        = (_toDouble(oFila['debe'])  * 10000).round();
+      final int iHaber       = (_toDouble(oFila['haber']) * 10000).round();
+      final String sConcepto = (oFila['concepto'] as String?)?.trim() ?? '';
+      if (iCuenta <= 0)            return _error(400, 'Cada fila de detalle debe tener una cuenta');
+      if (iDebe < 0 || iHaber < 0) return _error(400, 'Los importes no pueden ser negativos');
+      if (iDebe > 0 && iHaber > 0) return _error(400, 'Cada fila de detalle debe tener importe solo en el Debe o solo en el Haber');
+      if (iDebe == 0 && iHaber == 0) return _error(400, 'Cada fila de detalle debe tener un importe mayor que cero en el Debe o en el Haber');
+      if (sConcepto.length > 60)   return _error(400, 'El concepto de una fila del detalle es demasiado largo (máximo 60 caracteres)');
+      iTotalDebe  += iDebe;
+      iTotalHaber += iHaber;
+      listDetalles.add(<String, dynamic>{'cuenta': iCuenta, 'debe': iDebe, 'haber': iHaber, 'concepto': sConcepto});
+    }
+    if (iTotalDebe <= 0 || iTotalDebe != iTotalHaber) return _error(400, 'La suma del Debe debe ser exactamente igual a la suma del Haber y mayor que cero');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      // La sucursal debe existir.
+      final List<Map<String, dynamic>> lstSuc = await oDb.query(
+        'SELECT 1 FROM SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} AND SUC_IDENTI = $iSucursal',
+      );
+      if (lstSuc.isEmpty) return _error(400, 'Sucursal no existe');
+
+      // Cada cuenta del detalle debe existir en el Plan del mismo servidor + ejercicio + sucursal y ser asentable.
+      final Set<int> setCuentas = listDetalles.map((Map<String, dynamic> o) => o['cuenta'] as int).toSet();
+      final List<Map<String, dynamic>> lstPlan = await oDb.query(
+        'SELECT CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal '
+        "AND CUE_ASENTA = 'T' AND CUE_IDENTI IN (${setCuentas.join(', ')})",
+      );
+      final Set<int> setCuentasPlan = lstPlan.map((Map<String, dynamic> o) => _toInt(o['cue_identi'])).toSet();
+      if (!setCuentas.every(setCuentasPlan.contains)) return _error(400, 'Algunas cuentas no pertenecen al Plan asentable de este ejercicio y sucursal');
+
+      // Al modificar: el asiento debe existir y se conserva su número (el número lo asigna el trigger solo al crear).
+      int iNumero = 0;
+      if (iIdentificador > 0) {
+        final List<Map<String, dynamic>> lstCab = await oDb.query(
+          'SELECT ASC_NUMERO FROM ASIENTOSCAB WHERE ASC_SERVID = ${Config.servidorNro} AND ASC_IDENTI = $iIdentificador',
+        );
+        if (lstCab.isEmpty) return _error(400, 'El asiento no existe');
+        iNumero = _toInt(lstCab.first['asc_numero']);
+      }
+
+      await oDb.execute(
+        'EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSCAB('
+          '${Config.servidorNro}, $iIdentificador, $iEjercicio, $iSucursal, '
+          "${_fechaCastSql('$iDia/${iMes.toString().padLeft(2, '0')}/$iAno')}, $iNumero, "
+          '${FirebirdService.escape(sComentarios)})',
+      );
+
+      // Si fue INSERT (identificador = 0) recuperar el ID y el número asignados por los triggers.
+      int iIdAsiento = iIdentificador;
+      if (iIdAsiento == 0) {
+        final List<Map<String, dynamic>> lstNuevo = await oDb.query(
+          'SELECT FIRST 1 ASC_IDENTI, ASC_NUMERO FROM ASIENTOSCAB '
+          'WHERE ASC_SERVID = ${Config.servidorNro} AND ASC_ANOEJE = $iEjercicio AND ASC_IDESUC = $iSucursal ORDER BY ASC_IDENTI DESC',
+        );
+        if (lstNuevo.isEmpty) return _error(500, 'No se pudo recuperar el asiento recién grabado');
+        iIdAsiento = _toInt(lstNuevo.first['asc_identi']);
+        iNumero    = _toInt(lstNuevo.first['asc_numero']);
+      }
+
+      // Detalles: al modificar se borran los previos y se insertan todos los nuevos. SET BAIL ON corta el script ante el primer error para no dejar detalles a medias.
+      final StringBuffer oScript = StringBuffer('SET BAIL ON;\n');
+      if (iIdentificador > 0) {
+        oScript.write('DELETE FROM ASIENTOSDET WHERE ASI_SERVID = ${Config.servidorNro} AND ASI_IDECAB = $iIdAsiento;\n');
+      }
+      for (final Map<String, dynamic> oDet in listDetalles) {
+        final String sDebe  = ((oDet['debe']  as int) / 10000).toStringAsFixed(4);
+        final String sHaber = ((oDet['haber'] as int) / 10000).toStringAsFixed(4);
+        oScript.write('EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSDET(${Config.servidorNro}, 0, $iIdAsiento, ${oDet['cuenta']}, $sDebe, $sHaber, ${FirebirdService.escape(oDet['concepto'])});\n');
+      }
+      await oDb.execute(oScript.toString());
+
+      return _json(<String, dynamic>{'identificador': iIdAsiento, 'numero': iNumero});
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('PRIMARY or UNIQUE KEY')) return _error(400, 'Ya existe un asiento con ese número en este ejercicio y sucursal');
+      if (sMsg.contains('FOREIGN KEY')) return _error(400, 'La sucursal o la cuenta del detalle no existe');
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// DELETE /api/conta/asientos/<servid>/<identi>. Borra primero los detalles (ASIENTOSDET) y luego la cabecera (ASIENTOSCAB) en un solo script con SET BAIL ON.
+  Future<Response> _borrarAsiento(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      await oDb.execute(
+        'SET BAIL ON;\n'
+        'DELETE FROM ASIENTOSDET WHERE ASI_SERVID = $iServidor AND ASI_IDECAB = $iIdenti;\n'
+        'DELETE FROM ASIENTOSCAB WHERE ASC_SERVID = $iServidor AND ASC_IDENTI = $iIdenti',
+      );
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('FOREIGN KEY')) return _error(400, 'El asiento está en uso y no se puede eliminar');
       return _error(500, 'Error de BD: $oError');
     }
   }
