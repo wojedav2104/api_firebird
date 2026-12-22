@@ -1,0 +1,144 @@
+API			Es el conjunto de reglas y protocolos que permite que dos programas o sistemas se comuniquen entre sí y compartan datos o funciones. Cuando un programa necesita datos o recursos de otro programa, se comunica con él
+			mediante una API, la cual hace un trabajo internamente y el resultado lo devuelve al programa que hizo la solicitud mediante un código de estado y un texto de respuesta.
+
+API key			Es un código único, normalmente una cadena larga de letras y números, que identifica, autentica y autoriza a una aplicación o proyecto para conectarse y usar una API. Funciona como una credencial de acceso: 
+			el servicio revisa si la clave es válida y qué permisos tiene antes de responder. Si no se le envía una API key o si la API key es inválida entonces la API rechaza la solicitud.
+
+API REST		También se le llama API RESTful. Es una interfaz para conectar programas entre sí a través de la web siguiendo las reglas de arquitectura REST (Representational State Transfer, o transferencia de estado 
+			representacional). Permite que un Cliente (como una aplicación móvil o una web) solicite o envíe datos a un Servidor usando HTTP o HTTPS.
+
+API RESTful		Leer la definición de API REST.
+
+Aplicación web		Es un programa que se ejecuta dentro de un navegador web a través de internet o de una intranet, sin necesidad de descargarlo ni de instalarlo en el dispositivo. Sus datos y su lógica principal suelen estar en 
+			servidores remotos. Utiliza el modelo Cliente/Servidor.
+
+Autenticación		Claves de API (API keys) o tokens para verificar quién está llamando y qué permisos tiene. Si la autenticación falla, el Servidor rechazará todas las solicitudes.
+
+Base64			Es un método de codificación que traduce datos binarios (como imágenes, PDFs o archivos) a una cadena de texto plano usando un alfabeto de 64 caracteres. Sirve para que esos datos viajen o se guarden en sistemas 
+			pensados solo para texto, como JSON, correos o URLs.
+
+Base64Url		Es una variante de la codificación Base64 pensada para que el texto resultante viaje sin romperse en URLs, parámetros de consulta, nombres de archivo y encabezados HTTP.
+
+Cliente			Es la aplicación, dispositivo o programa que toma la iniciativa para pedir datos, recursos o servicios a un Servidor y luego de recibir la respuesta del Servidor, muestra o prepara esa respuesta para el usuario.
+
+Cliente/Servidor	Es una forma de organizar redes y aplicaciones donde las tareas se reparten entre dos roles: los clientes, que piden servicios o datos; y los servidores, que los procesan y responden
+
+Código de estado	Es un número de tres dígitos que devuelve el Servidor para avisar cual fue el resultado de la solicitud.
+				• 1xx (Informativos): La petición llegó y se está procesando (ej. 100 Continue).
+				• 2xx (Éxito): Todo salió bien.
+					• 200 OK: Petición correcta (muy común en GET).
+					• 201 Created: Recurso creado (típico de POST).
+					• 204 No Content: Se completó sin devolver datos.
+				• 3xx (Redirección): El recurso cambió de lugar o conviene usar caché (ejemplos: 301 Moved Permanently, 304 Not Modified).
+				• 4xx (Error del Cliente): El problema está en lo que envió quien pidió el dato.
+					• 400 Bad Request: Datos inválidos o mal formados.
+					• 401 Unauthorized: Falta autenticación válida.
+					• 403 Forbidden: Estás autenticado, pero no tienes permiso.
+					• 404 Not Found: No existe el recurso o la ruta.
+					• 429 Too Many Requests: Superaste el límite de peticiones.
+				• 5xx (Error del Servidor): Falló algo del lado de la API o su infraestructura.
+					• 500 Internal Server Error: Error inesperado del Servidor.
+					• 502 / 504: Problemas de puerta de enlace o tiempo de espera con servicios intermedios.
+					• 503 Service Unavailable: Servicio caído o saturado temporalmente.
+
+endpoint		Es la URL que utiliza una API para que se le solicite un recurso. Facilita al usuario de la API acceder al recurso que necesita.
+			Ejemplos:
+				• GET /api/usuarios para listar usuarios.
+				• POST /api/pedidos para crear un pedido.
+				• DELETE /api/imagenes/{id} para borrar un archivo
+
+Firewall		Es un sistema de seguridad que vigila, filtra y controla el tráfico de red entrante y saliente entre un dispositivo o red privada e Internet, siguiendo reglas de seguridad para bloquear accesos no autorizados.
+
+Firma digital		Mecanismo criptográfico que permite firmar documentos o mensajes electrónicos con el mismo valor legal que una firma manuscrita, garantizando quién los emite y que no fueron alterados.
+
+Handshake		(Apretón de manos o protocolo de enlace) es el intercambio automático de señales o mensajes que hacen dos dispositivos o programas antes de empezar a transmitirse datos. Sirve para confirmar que ambos están 
+			listos y ponerse de acuerdo en reglas básicas: velocidad, codificación, control de errores, identidad, cifrado.
+
+HTTP			Siglas de Hypertext Transfer Protocol o Protocolo de transferencia de hipertexto. Es el idioma o regla principal que usan los navegadores y los servidores web para solicitar y para enviar páginas, imágenes, 
+			videos y datos por Internet. Funciona como modelo Cliente/Servidor. Los métodos que más se usan son: GET, POST, PUT, PATCH, DELETE. Devuelve un código de estado.
+
+HTTPS			Es la versión cifrada y segura de HTTP que protege los datos que viajan entre el navegador y un sitio web mediante TLS/SSL (normalmente sobre el puerto 443).
+
+Idempotente		Es la propiedad de una operación o elemento que produce el mismo resultado (y deja el sistema en el mismo estado) si se aplica una sola vez o varias veces seguidas. O sea, si se repite varias veces la operación,
+			el resultado sigue siendo el mismo. Ejemplo: mediante el método GET se envía el ID del producto y se solicita el nombre del producto. Siempre se obtendrá el mismo nombre.
+
+IP			Internet Protocol (Protocolo de Internet): el identificador numérico que ubica a un dispositivo dentro de una red.
+
+JSON			(JavaScript Object Notation o Notación de Objetos de JavaScript) es un formato ligero de texto plano pensado para intercambiar y guardar datos de forma legible tanto para personas como para programas. Organiza a
+			los datos mediante objetos (usando llaves) y mediante arrays (usando corchetes). Los datos se guardan mediante pares clave/valor de la forma: "clave": valor
+
+JWT			Es un estándar para transmitir datos en formato JSON de forma compacta y verificable entre dos partes, por lo general, un Cliente y un Servidor, mediante una firma digital. Tiene 3 partes codificados en 
+			Base64Url y separados por puntos (header.payload.signature)
+				• Header (cabecera): indica el tipo de token (JWT) y el algoritmo de firma (por ejemplo, HS256 o RS256).
+				• Payload (carga útil): guarda los claims (datos o afirmaciones), como el ID del usuario (sub), rol, emisor (iss) o fecha de caducidad (exp).
+				• Signature (firma): se calcula con el header, el payload y una clave secreta o par de claves para comprobar que el token no fue alterado.
+
+Método HTTP		(también llamado "verbo HTTP") es la acción que un Cliente, como un navegador o una aplicación web, le pide a un Servidor que realice sobre un recurso concreto (una página, un archivo, un registro en una API). 
+			Va al inicio de cada petición HTTP junto con la URL y los encabezados. Los métodos más comunes son:
+				• GET: solicita datos o una representación del recurso sin modificarlo (Ejemplo: obtener una lista de productos).
+				• POST: envía datos al Servidor, normalmente para crear algo nuevo o disparar un proceso (Ejemplo: agregar un producto).
+				• PUT: reemplaza o actualiza por completo un recurso existente con lo que se envía en la solicitud
+				• PATCH: aplica un cambio parcial sobre un recurso (Ejemplo: cambiar solamente el precio de venta de un producto).
+				• DELETE: borra el recurso indicado. (Ejemplo: borra el producto cuyo Identificador es 1234).
+
+Paquete de datos	Es una unidad pequeña y estructurada en la que se divide un mensaje o archivo para enviarlo por una red, como Internet o una red local, y volver a armarlo en el dispositivo de destino. En vez de mandar una foto, 
+			un video o un correo de una sola pieza, la red los corta en varios pedazos para que viajen más rápido, compartan el canal con otras conexiones y puedan reenviarse solo los pedazos que se pierdan.
+
+Protocolo		Es un conjunto de reglas y formatos estandarizados que define cómo dos o más dispositivos o programas intercambian datos entre sí. Funciona como un “idioma común” para que equipos con distinto hardware o 
+			software puedan entenderse.
+
+Puerta de enlace	(gateway / pasarela) es un componente de hardware o de software que conecta dos redes distintas y permite que los datos pasen de una a otra, actuando como salida hacia el exterior y, a veces, como traductor de 
+			protocolos.
+
+Puerta de enlace
+predeterminada		(default gateway): la IP del router en una red local (muy comúnmente: 192.168.1.1 ó 192.168.0.1).
+
+Puerto			Interfaz física (conector en el equipo) o lógica (canal virtual en el software) que sirve como punto de entrada y salida para enviar y recibir datos, señales o energía.
+
+Puerto físico		Son las conexiones visibles en computadoras, notebooks, teléfonos, routers. (Ejemplos: USB-C, Ethernet, HDMI, VGA, PS/2, SATA)
+
+Puerto lógico		Un número entre 0 y 65535 que identifica a cual aplicación o servicio va dirigido el tráfico dentro de una misma dirección IP. (Ejemplo: 3050 para conectarse a una Base de Datos de Firebird)
+
+PWA			(Progressive Web App o aplicación web progresiva) es una aplicación web construida con tecnologías estándar (HTML, CSS y JavaScript) que se comporta como una aplicación nativa: se puede instalar en el celular o
+			en la computadora, abrirse a pantalla completa y funcionar en parte sin conexión.
+
+Recurso			Cualquier objeto o dato con nombre que el sistema puede identificar, consultar o modificar. (Ejemplo: si puede agregar usuarios, modificar usuarios, borrar usuarios, entonces el usuario es un recurso. Si la API
+			puede realizar operaciones sobre un archivo, tales como agregarle texto o modificar texto, entonces ese archivo también es un recurso).
+
+Router			(Enrutador) es un dispositivo de red que conecta distintas redes informáticas y decide la mejor ruta para enviar paquetes de datos entre ellas. 
+
+Servicio		La acción, función, o capacidad que la API ejecuta, ocultando como se hace por dentro (Ejemplos: iniciar sesión, enviar un correo, procesar un pago, imprimir).
+
+Servidor		Es el componente (software o equipo) que permanece a la espera de solicitudes, las procesa y luego devuelve una respuesta. Esa respuesta pueden ser recursos, datos o servicios.
+
+Servidor local		Es una computadora que se encuentra en la misma red y de la cual se pueden usar sus recursos.
+
+Servidor remoto		Es una computadora que aunque se encuentra lejos también se pueden usar sus recursos.
+
+Servidor web		Es un programa (y, por extensión, la computadora o equipo en red donde corre) que almacena archivos de sitios web y los envía a los navegadores mediante los protocolos HTTP o HTTPS. Funciona según el modelo 
+			Cliente/Servidor. El Cliente envía una solicitud al Servidor, el Servidor procesa esa solicitud y devuelve una respuesta que consta de un "código de estado" y de un texto.
+
+SSL			(Secure Sockets Layer, capa de sockets segura) es un protocolo de seguridad que cifra la información que viaja entre un dispositivo (por ejemplo, un navegador) y un Servidor para evitar que terceros la lean o 
+			alteren.
+
+Token			Es una unidad digital, un código, un valor o un fragmento de datos, que representa algo más (una identidad, un permiso, un dato sensible o un trozo de texto) para que un sistema pueda identificarlo, autorizarlo 
+			o procesarlo sin exponer el original. Se usa mucho para no estar reenviando la contraseña en cada solicitud al Servidor. Es una credencial temporal o cifrada que prueba quién eres y qué permisos tienes 
+			(por ejemplo, un JWT, un API token o el código de 6 dígitos de una aplicación bancaria/2FA).
+
+TLS			(Transport Layer Security, o seguridad de la capa de transporte) es un protocolo criptográfico que cifra y protege los datos que viajan por internet entre un dispositivo y un Servidor.
+				Garantiza tres cosas clave en una conexión:
+					• Confidencialidad: cifra la información para que terceros no puedan leerla si la interceptan.
+					• Autenticación: verifica mediante certificados digitales que el Servidor es quien dice ser.
+					• Integridad: detecta si los datos fueron modificados o alterados en el camino.
+				Se usa sobre todo en HTTPS (navegación web), pero también protege correos (SMTP, IMAP, POP3), VPN, mensajería y transferencias de archivos.
+
+URI			(Uniform Resource Identifier, o Identificador Uniforme de Recursos) es una cadena de caracteres que identifica de forma única un recurso, físico o abstracto, en internet o en una red local. 
+				(Ejemplos: urn:isbn:978-84-204-1214-6 identifica al libro "Cien años de soledad" pero no indica en cual Servidor web se encuentra. mailto:soporte@empresa.com identifica a una dirección de correo
+					   electrónico, pero no se trata de la ubicación de un archivo ni de una página web que se pueda visitar).
+
+URL			(Uniform Resource Locator, o Localizador Uniforme de Recursos) es la dirección completa que identifica y permite localizar un recurso específico en Internet o en una red: como una página web, imagen, PDF, API,
+			desde un navegador o desde una aplicación.
+
+webhook			Es un mecanismo de comunicación automatizada basado en eventos que permite que una aplicación envíe datos en tiempo real a otra aplicación mediante una petición HTTP (normalmente POST) en cuanto ocurre algo 
+			específico. A menudo se le llama API inversa o API push, porque en lugar de que una aplicación pregunte a cada rato si hubo novedades, el servicio origen le avisa solo.
+
