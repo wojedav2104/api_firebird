@@ -47,7 +47,8 @@ class ContaRoutes {
     r.get('/api/conta/asientos', _listarAsientos);
     r.post('/api/conta/asientos', _grabarAsiento);
     r.delete('/api/conta/asientos/<servid|[0-9]+>/<identi|[0-9]+>', _borrarAsiento);
-    r.get('/api/conta/compras', _listarCompras);
+  r.get('/api/conta/tipos-doc-compra', _listarTiposDocCompra);
+  r.get('/api/conta/compras', _listarCompras);
     r.post('/api/conta/compras', _grabarCompra);
     r.delete('/api/conta/compras/<servid|[0-9]+>/<identi|[0-9]+>', _borrarCompra);
     return r;
@@ -674,6 +675,18 @@ class ContaRoutes {
       return '${parts[2].padLeft(2, '0')}/${parts[1].padLeft(2, '0')}/${parts[0]}';
     }
     return s;
+  }
+
+  /// Convierte dd/mm/aaaa a DateTime (null si está vacía o no es una fecha real: mismo criterio que funcParsearFecha en la app, sin normalizar los desbordes).
+  DateTime? _fechaDdMmAaaaADateTime(String sDdMmAaaa) {
+    final RegExpMatch? oMatch = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch(sDdMmAaaa.trim());
+    if (oMatch == null) return null;
+    final int iDia = int.parse(oMatch.group(1)!);
+    final int iMes = int.parse(oMatch.group(2)!);
+    final int iAno = int.parse(oMatch.group(3)!);
+    final DateTime? fFecha = DateTime.tryParse('${iAno.toString().padLeft(4, '0')}-${iMes.toString().padLeft(2, '0')}-${iDia.toString().padLeft(2, '0')}');
+    if (fFecha == null || fFecha.day != iDia || fFecha.month != iMes || fFecha.year != iAno) return null;
+    return fFecha;
   }
 
   /// Convierte dd/mm/aaaa a expresión SQL para Firebird: CAST('yyyy-mm-dd' AS DATE) o NULL.
@@ -1339,9 +1352,12 @@ class ContaRoutes {
   Future<Response> _listarAsientos(Request req) async {
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
+      // 'asc_bloqueado' = 1 si el asiento es el de una compra (COMPRASCAB.CMC_IDEASC = ASIENTOSCAB.ASC_IDENTI): no se modifica ni se borra desde Asientos, se cambia la compra.
       final List<Map<String, dynamic>> lstCab = await oDb.query(
         'SELECT ASC_SERVID, ASC_IDENTI, ASC_ANOEJE, ASC_IDESUC, ASC_CODSUC, ASC_NOMSUC, ASC_CNSUCU, ASC_FECHAX, ASC_NUMERO, '
-        'CAST(ASC_COMENT AS VARCHAR(500)) AS ASC_COMENT '
+        'CAST(ASC_COMENT AS VARCHAR(500)) AS ASC_COMENT, '
+        'CASE WHEN EXISTS (SELECT 1 FROM COMPRASCAB C WHERE C.CMC_SERVID = V_CONTA_ABM_ASIENTOS.ASC_SERVID '
+        'AND C.CMC_IDEASC = V_CONTA_ABM_ASIENTOS.ASC_IDENTI) THEN 1 ELSE 0 END AS ASC_BLOQUEADO '
         'FROM V_CONTA_ABM_ASIENTOS WHERE ASC_SERVID = ${Config.servidorNro} ORDER BY ASC_ANOEJE DESC, ASC_CODSUC, ASC_NUMERO',
       );
       final List<Map<String, dynamic>> lstDet = await oDb.query(
@@ -1359,7 +1375,8 @@ class ContaRoutes {
     }
   }
 
-  /// Mapea la fila de V_CONTA_ABM_ASIENTOS al JSON: datos de cabecera (mismo estilo que cuentas-asignadas) + fecha, número, comentarios y la lista 'detalles'.
+  /// Mapea la fila de V_CONTA_ABM_ASIENTOS al JSON: datos de cabecera (mismo estilo que cuentas-asignadas) + fecha, número, comentarios, 'bloqueado' (true si el asiento
+  /// pertenece a una compra: no se modifica ni se borra desde Asientos) y la lista 'detalles'.
   Map<String, dynamic> _asientoDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles) {
     return <String, dynamic>{
       'servidor'         : o['asc_servid'],
@@ -1372,6 +1389,7 @@ class ContaRoutes {
       'fecha'            : _fechaFirebirdADdMmAaaa(o['asc_fechax']),
       'numero'           : _toInt(o['asc_numero']),
       'comentarios'      : (o['asc_coment'] ?? '').toString().trim(),
+      'bloqueado'        : _toInt(o['asc_bloqueado']) == 1,
       'detalles'         : listDetalles,
     };
   }
@@ -1396,6 +1414,7 @@ class ContaRoutes {
   /// al menos una fila de detalle; por fila cuenta > 0 e importe en un solo lado (Debe o Haber) mayor que cero; suma del Debe exactamente igual a la suma del Haber y ambas > 0; cada cuenta debe existir en el Plan asentable del mismo servidor + ejercicio + sucursal.
   /// Cabecera con SP_CONTA_GRABAR_ASIENTOSCAB: al crear se pasa ASC_NUMERO = 0 y el trigger de ASIENTOSCAB asigna el número; al modificar se conserva el número actual.
   /// Detalles: al modificar se borran los previos y se insertan los nuevos con SP_CONTA_GRABAR_ASIENTOSDET; todo va en un solo script con SET BAIL ON (todo-o-nada). Devuelve { identificador, numero }.
+  /// El asiento de una compra (COMPRASCAB.CMC_IDEASC = ASC_IDENTI) no se modifica desde Asientos: se cambia la compra, que al grabar rehace su asiento.
   Future<Response> _grabarAsiento(Request req) async {
 
     final Map<String, dynamic> oBody;
@@ -1471,8 +1490,13 @@ class ContaRoutes {
       if (!setCuentas.every(setCuentasPlan.contains)) return _error(400, 'Algunas cuentas no pertenecen al Plan asentable de este ejercicio y sucursal');
 
       // Al modificar: el asiento debe existir y se conserva su número (el número lo asigna el trigger solo al crear).
+      // Un asiento que pertenece a una compra (COMPRASCAB.CMC_IDEASC = ASC_IDENTI) no se modifica desde Asientos: se cambia la compra, que al grabar rehace su asiento.
       int iNumero = 0;
       if (iIdentificador > 0) {
+        final List<Map<String, dynamic>> lstCompra = await oDb.query(
+          'SELECT 1 FROM COMPRASCAB WHERE CMC_SERVID = ${Config.servidorNro} AND CMC_IDEASC = $iIdentificador',
+        );
+        if (lstCompra.isNotEmpty) return _error(400, 'El asiento pertenece a una compra y no se puede modificar');
         final List<Map<String, dynamic>> lstCab = await oDb.query(
           'SELECT ASC_NUMERO FROM ASIENTOSCAB WHERE ASC_SERVID = ${Config.servidorNro} AND ASC_IDENTI = $iIdentificador',
         );
@@ -1521,6 +1545,7 @@ class ContaRoutes {
   }
 
   /// DELETE /api/conta/asientos/<servid>/<identi>. Borra primero los detalles (ASIENTOSDET) y luego la cabecera (ASIENTOSCAB) en un solo script con SET BAIL ON.
+  /// El asiento de una compra (COMPRASCAB.CMC_IDEASC = ASC_IDENTI) no se borra desde Asientos: se borra la compra, que se lleva su asiento.
   Future<Response> _borrarAsiento(Request req, String servid, String identi) async {
     final int iServidor = int.tryParse(servid) ?? 0;
     final int iIdenti   = int.tryParse(identi) ?? 0;
@@ -1529,6 +1554,10 @@ class ContaRoutes {
 
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
+      final List<Map<String, dynamic>> lstCompra = await oDb.query(
+        'SELECT 1 FROM COMPRASCAB WHERE CMC_SERVID = $iServidor AND CMC_IDEASC = $iIdenti',
+      );
+      if (lstCompra.isNotEmpty) return _error(400, 'El asiento pertenece a una compra y no se puede eliminar');
       await oDb.execute(
         'SET BAIL ON;\n'
         'DELETE FROM ASIENTOSDET WHERE ASI_SERVID = $iServidor AND ASI_IDECAB = $iIdenti;\n'
@@ -1544,10 +1573,12 @@ class ContaRoutes {
 
   // ── COMPRAS (Cabecera + Detalle) ──────────────────────────────────────
 
-  /// Códigos de DOC_COMPRAS.DOC_CODIGO en el orden de la spec 02_03_01: el frontend usa los códigos '01'..'18' en ese mismo orden (ClaseTipoDocumento.listValores).
+  /// Códigos de DOC_COMPRAS.DOC_CODIGO (mnemónico de 4 letras del modelo conta_master, DOC_SERVID = 1) en el orden de la spec 02_03_01: el frontend usa los códigos
+  /// '01'..'18' en ese mismo orden (ClaseTipoDocumento.listValores). La fila 18 es 'EAEP' (Entrada a espectáculos públicos), no 'AEP': con el código mal escrito ese
+  /// documento se caía de la lista y el frente se quedaba sin el código '18' (ver semillas/conta/0001_doc_compras.sql).
   static const List<String> _listDocComprasCodigo = <String>[
     'FCON', 'FCRE', 'CVII', 'AFAC', 'CTUN', 'TICK', 'FIMP', 'RSST', 'NDEB',
-    'NCRE', 'DESI', 'BOLV', 'CINT', 'BTPP', 'BRSI', 'BLJA', 'BTTA', 'AEP',
+    'NCRE', 'DESI', 'BOLV', 'CINT', 'BTPP', 'BRSI', 'BLJA', 'BTTA', 'EAEP',
   ];
 
   /// Código de TIPOS_DOC_ID (PRO_CODTDI) → código de la app del combo Tipo de identificación de Compras (ClaseTipoIdentificacion: RUC, CI, PAS, CEX, SD, DIP).
@@ -1600,10 +1631,37 @@ class ContaRoutes {
     return mapSalida;
   }
 
+  /// GET /api/conta/tipos-doc-compra. Catálogo de documentos de compra (V_CONTA_ABM_DOC_COMPRAS) con el identificador (DOC_IDENTI) y el código del frente ('01'..'18'): al backend
+  /// la compra viaja con el identificador del tipo de documento, nunca con el código.
+  Future<Response> _listarTiposDocCompra(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lstDoc = await oDb.query(
+        'SELECT DOC_IDENTI, TRIM(DOC_CODIGO) AS DOC_CODIGO, DOC_NOMBRE FROM V_CONTA_ABM_DOC_COMPRAS '
+        'WHERE DOC_SERVID = ${Config.servidorNro} ORDER BY DOC_IDENTI',
+      );
+      final Map<int, String> mapCodigoDoc = _mapCodigoDocumentoCompra(lstDoc);
+      return _json(<Map<String, dynamic>>[
+        for (final Map<String, dynamic> oDoc in lstDoc)
+          if (mapCodigoDoc[_toInt(oDoc['doc_identi'])] != null)
+            <String, dynamic>{
+              'identificador' : _toInt(oDoc['doc_identi']),
+              'codigo'        : mapCodigoDoc[_toInt(oDoc['doc_identi'])],
+              'nombre'        : (oDoc['doc_nombre'] ?? '').toString(),
+            },
+      ]);
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
   /// GET /api/conta/compras. Lista las compras del tenant (V_CONTA_ABM_COMPRAS) con la sucursal, el proveedor, el timbrado y el documento de compra resueltos con LEFT JOIN (el
   /// registro se muestra aunque falte alguna referencia) y las filas de COMPRASDET en la clave 'detalles' (con el número, la subcuenta y el nombre de la cuenta).
-  /// 'total' (Grupo 1) se calcula: exentas + gravadas 10% + IVA 10% + gravadas 5% + IVA 5%. Los importes gravado 10%, gravado 5% y exento del Grupo 3 salen de los importes del Grupo 1
-  /// (COMPRASCAB no los guarda aparte); 'importeIreSimple', 'importeIrpSimple' e 'importeNoImputable' se leen de CMC_IMPIRE/CMC_IMPIRP/CMC_IMPNOI.
+  /// 'total' (Grupo 1) se calcula: exentas + gravadas 10% + IVA 10% + gravadas 5% + IVA 5%. Los seis importes del Grupo 3 y el 'totalComprobante' (su suma, no se guarda) salen de
+  /// _importesResolucionCompra según el régimen de I.R.E. de la Empresa (EMP_CUAIRE): con NPG o SIM son los importes que calcula la aplicación (espejo de
+  /// ClaseComprasLogica.importesCalculadosResolucion) e ignoran lo guardado; con los demás regímenes gravado 10%/5% y exento son el espejo de los importes del Grupo 1 (COMPRASCAB no
+  /// los guarda aparte) e 'importeIreSimple', 'importeIrpSimple' e 'importeNoImputable' se leen de CMC_IMPIRE/CMC_IMPIRP/CMC_IMPNOI. 'yaEnviado' es la marca de envío al Marangatú
+  /// de CMC_YAENVI ('S' ya fue enviado / 'N' aún no fue enviado).
   Future<Response> _listarCompras(Request req) async {
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
@@ -1612,8 +1670,14 @@ class ContaRoutes {
         'WHERE DOC_SERVID = ${Config.servidorNro} ORDER BY DOC_IDENTI',
       );
       final Map<int, String> mapCodigoDoc = _mapCodigoDocumentoCompra(lstDoc);
+      // Régimen de I.R.E. de la Empresa (tabla de un solo registro por servidor): define los importes del Grupo 3 de la pestaña Resolución 90/2021 ('GEN', 'SIM', 'RES' o 'NPG'; ''
+      // si no hay registro de Empresa).
+      final List<Map<String, dynamic>> lstEmp = await oDb.query(
+        'SELECT EMP_CUAIRE FROM V_CONTA_ABM_EMPRESA WHERE EMP_SERVID = ${Config.servidorNro}',
+      );
+      final String sIre = lstEmp.isEmpty ? '' : _codigoIre(lstEmp.first['emp_cuaire']);
       final List<Map<String, dynamic>> lstCab = await oDb.query(
-        'SELECT C.CMC_SERVID, C.CMC_IDENTI, C.CMC_ANOEJE, C.CMC_IDESUC, C.CMC_ASINRO, C.CMC_FECHAX, C.CMC_HORAXX, '
+        'SELECT C.CMC_SERVID, C.CMC_IDENTI, C.CMC_ANOEJE, C.CMC_IDESUC, C.CMC_IDEASC, C.CMC_NROASI, C.CMC_FECHAX, C.CMC_HORAXX, '
           'C.CMC_IDETDC, C.CMC_NRODOC, C.CMC_CANCUO, C.CMC_IDEPRO, C.CMC_IDETIM, C.CMC_FACELE, C.CMC_TIPAFE, '
           'C.CMC_EXENTA, C.CMC_GRAV10, C.CMC_IVA010, C.CMC_GRAV05, C.CMC_IVA005, C.CMC_LIBCOM, C.CMC_ENVMAR, C.CMC_YAENVI, '
           'C.CMC_IMPIRE, C.CMC_IMPIRP, C.CMC_IMPNOI, CAST(C.CMC_COMENT AS VARCHAR(500)) AS CMC_COMENT, '
@@ -1640,14 +1704,54 @@ class ContaRoutes {
       for (final Map<String, dynamic> oDet in lstDet) {
         mapDetalles.putIfAbsent(_toInt(oDet['com_idecab']), () => <Map<String, dynamic>>[]).add(_compraDetalleDesdeFila(oDet));
       }
-      return _json(lstCab.map((Map<String, dynamic> o) => _compraDesdeFila(o, mapDetalles[_toInt(o['cmc_identi'])] ?? <Map<String, dynamic>>[], mapCodigoDoc)).toList());
+      return _json(lstCab.map((Map<String, dynamic> o) => _compraDesdeFila(o, mapDetalles[_toInt(o['cmc_identi'])] ?? <Map<String, dynamic>>[], mapCodigoDoc, sIre)).toList());
     } on FirebirdException catch (oError) {
       return _error(500, 'Error de BD: $oError');
     }
   }
 
-  /// Mapea la fila de V_CONTA_ABM_COMPRAS (con sucursal, documento, proveedor y timbrado resueltos) al JSON de la compra + la lista 'detalles'.
-  Map<String, dynamic> _compraDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles, Map<int, String> mapCodigoDoc) {
+  /// Importes del Grupo 3 de la pestaña Resolución 90/2021 de una compra según el régimen de I.R.E. de la Empresa (EMP_CUAIRE: GEN, SIM, RES o NPG; el I.R.P. no influye): es el
+  /// espejo en el backend de ClaseComprasLogica.importesCalculadosResolucion (lib/opciones/archivos/compras_logica.dart, la MISMA regla) y la suma de los seis es el Total del
+  /// comprobante (lo que se compara con la suma del Debe y la del Haber cuando la compra se envía a Marangatú).
+  ///   · NPG (no paga I.R.E.): gravado 10% = Gravadas 10% + I.V.A. 10%, gravado 5% = Gravadas 5% + I.V.A. 5%, exento = Exentas; I.R.E. Simple, I.R.P. Simple y no imputable = 0.
+  ///   · SIM (I.R.E. simple): gravado 10% = I.V.A. 10%, gravado 5% = I.V.A. 5%, exento = 0, I.R.E. Simple = Gravadas 10% + Gravadas 5% + Exentas; I.R.P. Simple y no imputable = 0.
+  ///   · Los demás (GEN, RES o sin registro de Empresa): gravado 10%/5% y exento son el espejo del Grupo 1 y los tres últimos son los guardados en CMC_IMPIRE/CMC_IMPIRP/CMC_IMPNOI.
+  Map<String, double> _importesResolucionCompra(double dGravadas10, double dIva10, double dGravadas5, double dIva5, double dExentas, double dIre, double dIrp, double dNoImput,
+      String sIre) {
+    final String sRegimen = sIre.trim().toUpperCase();
+    if (sRegimen == 'NPG') {
+      return <String, double>{
+        'importeGravado10'   : dGravadas10 + dIva10,
+        'importeGravado5'    : dGravadas5 + dIva5,
+        'importeExento'      : dExentas,
+        'importeIreSimple'   : 0,
+        'importeIrpSimple'   : 0,
+        'importeNoImputable' : 0,
+      };
+    }
+    if (sRegimen == 'SIM') {
+      return <String, double>{
+        'importeGravado10'   : dIva10,
+        'importeGravado5'    : dIva5,
+        'importeExento'      : 0,
+        'importeIreSimple'   : dGravadas10 + dGravadas5 + dExentas,
+        'importeIrpSimple'   : 0,
+        'importeNoImputable' : 0,
+      };
+    }
+    return <String, double>{
+      'importeGravado10'   : dGravadas10 + dIva10,
+      'importeGravado5'    : dGravadas5 + dIva5,
+      'importeExento'      : dExentas,
+      'importeIreSimple'   : dIre,
+      'importeIrpSimple'   : dIrp,
+      'importeNoImputable' : dNoImput,
+    };
+  }
+
+  /// Mapea la fila de V_CONTA_ABM_COMPRAS (con sucursal, documento, proveedor y timbrado resueltos) al JSON de la compra + la lista 'detalles'. Los seis importes del Grupo 3 y el
+  /// 'totalComprobante' los deriva _importesResolucionCompra con el régimen de I.R.E. de la Empresa (sIre).
+  Map<String, dynamic> _compraDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles, Map<int, String> mapCodigoDoc, String sIre) {
     final double dExentas    = _toDouble(o['cmc_exenta']);
     final double dGravadas10 = _toDouble(o['cmc_grav10']);
     final double dIva10      = _toDouble(o['cmc_iva010']);
@@ -1656,6 +1760,11 @@ class ContaRoutes {
     final double dIre        = _toDouble(o['cmc_impire']);
     final double dIrp        = _toDouble(o['cmc_impirp']);
     final double dNoImput    = _toDouble(o['cmc_impnoi']);
+    final Map<String, double> mapResolucion = _importesResolucionCompra(dGravadas10, dIva10, dGravadas5, dIva5, dExentas, dIre, dIrp, dNoImput, sIre);
+    double dTotalComprobante = 0;
+    for (final double dImporte in mapResolucion.values) {
+      dTotalComprobante += dImporte;
+    }
     return <String, dynamic>{
       'servidor'             : o['cmc_servid'],
       'identificador'        : o['cmc_identi'],
@@ -1663,7 +1772,7 @@ class ContaRoutes {
       'sucursalCodigo'       : (o['suc_codigo'] ?? '').toString().trim(),
       'sucursalNombre'       : (o['suc_nombre'] ?? '').toString(),
       'sucursalEtiqueta'     : (o['suc_cnsucu'] ?? '').toString(),
-      'numeroAsiento'        : _toInt(o['cmc_asinro']),
+      'numeroAsiento'        : _toInt(o['cmc_nroasi']),
       'fecha'                : _fechaFirebirdADdMmAaaa(o['cmc_fechax']),
       'hora'                 : _soloHoraMm(o['cmc_horaxx']),
       'tipoDocumento'        : mapCodigoDoc[_toInt(o['cmc_idetdc'])] ?? '',
@@ -1682,19 +1791,20 @@ class ContaRoutes {
       'tipoAfectacion'       : _tipoAfectacionDeInt(_toInt(o['cmc_tipafe'])),
       'mostrarEnLibro'       : _siNo(o['cmc_libcom']),
       'enviarMarangatu'      : _siNo(o['cmc_envmar']),
+      'yaEnviado'            : _siNo(o['cmc_yaenvi']),
       'exentas'              : dExentas,
       'gravadas10'           : dGravadas10,
       'iva10'                : dIva10,
       'gravadas5'            : dGravadas5,
       'iva5'                 : dIva5,
       'total'                : dExentas + dGravadas10 + dIva10 + dGravadas5 + dIva5,
-      'importeGravado10'     : dGravadas10 + dIva10,
-      'importeGravado5'      : dGravadas5 + dIva5,
-      'importeExento'        : dExentas,
-      'importeIreSimple'     : dIre,
-      'importeIrpSimple'     : dIrp,
-      'importeNoImputable'   : dNoImput,
-      'totalComprobante'     : dGravadas10 + dIva10 + dGravadas5 + dIva5 + dExentas + dIre + dIrp + dNoImput,
+      'importeGravado10'     : mapResolucion['importeGravado10'],
+      'importeGravado5'      : mapResolucion['importeGravado5'],
+      'importeExento'        : mapResolucion['importeExento'],
+      'importeIreSimple'     : mapResolucion['importeIreSimple'],
+      'importeIrpSimple'     : mapResolucion['importeIrpSimple'],
+      'importeNoImputable'   : mapResolucion['importeNoImputable'],
+      'totalComprobante'     : dTotalComprobante,
       'comentarios'          : (o['cmc_coment'] ?? '').toString().trim(),
       'detalles'             : listDetalles,
     };
@@ -1710,16 +1820,24 @@ class ContaRoutes {
     'concepto'        : (o['com_coment'] ?? '').toString().trim(),
   };
 
-  /// POST /api/conta/compras. Body: { identificador, ejercicio, sucursalCodigo, fecha (dd/mm/aaaa), hora (HH:MM), tipoDocumento ('01'..'18'), numero, cantidadCuotas,
-  /// proveedorCodigo, timbradoNumero, esFacturaElectronica ('S'/'N'), tipoAfectacion ('DIR'/'IND'/'EXP'/'IMP'), mostrarEnLibro ('S'/'N'), enviarMarangatu ('S'/'N'),
-  /// exentas, gravadas10, iva10, gravadas5, iva5, importeIreSimple, importeIrpSimple, importeNoImputable, totalComprobante, comentarios,
-  /// detalles: [ { numeroCuenta, numeroSubcuenta, debe, haber, concepto } ] }.
-  /// Validaciones (spec 02_03): ejercicio 2020..año actual; fecha real dentro del ejercicio; hora HH:MM; sucursal, proveedor, tipo de documento y timbrado del proveedor existentes;
+  /// POST /api/conta/compras. Body: { identificador, ejercicio, sucursal (SUC_IDENTI), fecha (dd/mm/aaaa), hora (HH:MM), tipoDocumento (DOC_IDENTI), numero, cantidadCuotas,
+  /// proveedor (PRO_IDENTI), timbrado (TIM_IDENTI; 0 = sin timbrado), esFacturaElectronica ('S'/'N'), tipoAfectacion ('DIR'/'IND'/'EXP'/'IMP'), mostrarEnLibro ('S'/'N'),
+  /// enviarMarangatu ('S'/'N'), yaEnviado ('S'/'N', marca de envío al Marangatú = CMC_YAENVI), exentas, gravadas10, iva10, gravadas5, iva5, importeIreSimple, importeIrpSimple,
+  /// importeNoImputable, totalComprobante, comentarios,
+  /// detalles: [ { cuenta (CUE_IDENTI), debe, haber, concepto } ] }.
+  /// Los registros de las tablas relacionadas viajan SIEMPRE por su identificador (sucursal, proveedor, tipo de documento, timbrado y cuenta de cada fila), nunca por un código ni
+  /// por un número: es la regla de todos los formularios de la aplicación.
+  /// Validaciones (spec 02_03): ejercicio 2020..año actual; fecha real dentro del ejercicio; hora HH:MM; sucursal, proveedor, tipo de documento y timbrado del proveedor existentes (el
+  /// timbrado, además, activo y vigente en la Fecha de la compra: TIM_FECINI <= fecha <= TIM_FECFIN, sin TIM_FECFIN vale el 31/12/2099);
   /// cuotas 0..240 (solo Factura Crédito; 0 en los demás tipos); importes >= 0 y al menos uno de los cinco del Grupo 1 mayor que cero (CHECK de COMPRASCAB); comentarios hasta 500 y
   /// concepto hasta 60; al menos una fila de detalle, por fila un solo lado Debe o Haber mayor que cero y la cuenta asentable en el Plan del ejercicio y la sucursal; suma del Debe =
-  /// suma del Haber y mayor que cero; si se envía a Marangatú, Total del comprobante = suma del Debe; no se repite tipo de documento + número + proveedor (UQ_COMPRASCAB).
-  /// La cabecera se graba con SP_CONTA_GRABAR_COMPRASCAB (al modificar se conservan CMC_ASINRO y CMC_YAENVI) y los detalles con SP_CONTA_GRABAR_COMPRASDET en un script con SET BAIL ON.
-  /// Devuelve { identificador, numeroAsiento }.
+  /// suma del Haber y mayor que cero; si se envía a Marangatú, Total del comprobante (la suma de los seis importes del Grupo 3 que manda el front) = suma del Debe = suma del Haber; no se
+  /// repite tipo de documento + número + proveedor (UQ_COMPRASCAB).
+  /// La compra graba su asiento contable en la misma llamada: primero se crea o se rehace el asiento (SP_CONTA_GRABAR_ASIENTOSCAB y SP_CONTA_GRABAR_ASIENTOSDET con las mismas filas
+  /// del detalle de la compra: cuenta CUE_IDENTI, Debe, Haber y concepto; el comentario del asiento es el de la compra) y después la cabecera con SP_CONTA_GRABAR_COMPRASCAB, a la que
+  /// se le pasa el ASC_IDENTI del asiento en CMC_IDEASC (5º parámetro): la compra se enlaza con su asiento por identificador, nunca por el número. Los detalles de la compra van con
+  /// SP_CONTA_GRABAR_COMPRASDET en el mismo script con SET BAIL ON. Al modificar se conservan CMC_YAENVI (cuando la clave 'yaEnviado' no viene en el body, para no pisarla desde un cliente
+  /// anterior) y el asiento enlazado (mismo ASC_IDENTI y mismo ASC_NUMERO); si el asiento enlazado ya no existe se crea uno nuevo. Devuelve { identificador, numeroAsiento }.
   Future<Response> _grabarCompra(Request req) async {
 
     final Map<String, dynamic> oBody;
@@ -1731,8 +1849,8 @@ class ContaRoutes {
     if (iIdentificador < 0) return _error(400, 'Identificador inválido');
     if (iEjercicio < 2020 || iEjercicio > DateTime.now().year) return _error(400, 'Ejercicio inválido');
 
-    final String sSucursalCodigo = (oBody['sucursalCodigo'] as String?)?.trim() ?? '';
-    if (sSucursalCodigo.isEmpty) return _error(400, 'Sucursal es obligatoria');
+    final int iSucursal = _toInt(oBody['sucursal']);
+    if (iSucursal <= 0) return _error(400, 'Sucursal es obligatoria');
 
     // Fecha en formato dd/mm/aaaa y sin desbordes (DateTime.parse normaliza los días fuera de rango).
     final RegExpMatch? oMatchFecha = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch((oBody['fecha'] as String?)?.trim() ?? '');
@@ -1758,30 +1876,19 @@ class ContaRoutes {
     if (iHoraH < 0 || iHoraH > 23 || iHoraM < 0 || iHoraM > 59) return _error(400, 'Hora inválida (HH:MM)');
     final String sHora = '${iHoraH.toString().padLeft(2, '0')}:${iHoraM.toString().padLeft(2, '0')}';
 
-    // Tipo de documento ('01'..'18' → mnemónico de DOC_COMPRAS).
-    final int iPosDoc = int.tryParse((oBody['tipoDocumento'] ?? '').toString().trim()) ?? 0;
-    if (iPosDoc < 1 || iPosDoc > _listDocComprasCodigo.length) return _error(400, 'Tipo de documento inválido');
-    final String sDocCodigo = _listDocComprasCodigo[iPosDoc - 1];
+    // Tipo de documento: identificador de DOC_COMPRAS (el código del documento —'FCON', 'FCRE', ...—, que define las cuotas, se lee de la tabla en el bloque de BD).
+    final int iDocIdenti = _toInt(oBody['tipoDocumento']);
+    if (iDocIdenti <= 0) return _error(400, 'Tipo de documento inválido');
 
     final String sNumero = (oBody['numero'] as String?)?.trim() ?? '';
     if (sNumero.isEmpty) return _error(400, 'Número de documento es obligatorio');
     if (sNumero.length > 16) return _error(400, 'Número de documento demasiado largo (máximo 16 caracteres)');
 
-    // Cantidad de cuotas: solo en Factura Crédito (1..240; vacío o 0 → 1). En los demás tipos vale 0.
-    int iCuotas = _toInt(oBody['cantidadCuotas']);
-    if (sDocCodigo == 'FCRE') {
-      if (iCuotas == 0) iCuotas = 1;
-      if (iCuotas < 1 || iCuotas > 240) return _error(400, 'Cantidad de cuotas debe estar entre 1 y 240');
-    } else {
-      if (iCuotas < 0 || iCuotas > 240) return _error(400, 'Cantidad de cuotas fuera de rango (0..240)');
-      iCuotas = 0;
-    }
+    final int iProveedor = _toInt(oBody['proveedor']);
+    if (iProveedor <= 0) return _error(400, 'Proveedor es obligatorio');
 
-    final String sProveedorCodigo = (oBody['proveedorCodigo'] as String?)?.trim() ?? '';
-    if (sProveedorCodigo.isEmpty) return _error(400, 'Proveedor es obligatorio');
-
-    final String sTimbrado = (oBody['timbradoNumero'] as String?)?.trim() ?? '';
-    if (sTimbrado.isNotEmpty && !RegExp(r'^\d{8}$').hasMatch(sTimbrado)) return _error(400, 'Timbrado N° debe tener 8 dígitos');
+    final int iTimbradoId = _toInt(oBody['timbrado']);
+    if (iTimbradoId < 0) return _error(400, 'Timbrado N° inválido');
 
     final int iTipoAfectacion = _tipoAfectacionAInt((oBody['tipoAfectacion'] ?? '').toString());
     if (iTipoAfectacion == 0) return _error(400, 'Tipo de afectación inválido');
@@ -1789,6 +1896,11 @@ class ContaRoutes {
     final String sFacele = _siNoToTF(oBody['esFacturaElectronica']);
     final String sLibCom = _siNoToTF(oBody['mostrarEnLibro']);
     final String sEnvMar = _siNoToTF(oBody['enviarMarangatu']);
+
+    // Estado actual de la compra frente al Marangatú (CMC_YAENVI: 'T' ya fue enviado / 'F' aún no fue enviado). Si la clave 'yaEnviado' no llega en el body (clientes anteriores), al
+    // modificar se conserva la marca que ya tiene la compra en la base.
+    final bool bYaEnviadoEnBody = oBody.containsKey('yaEnviado');
+    String sYaEnviado = _siNoToTF(oBody['yaEnviado']);
 
     // Importes del Grupo 1 y del Grupo 3 (los importes gravado 10%/5% y exento no se guardan: salen de los importes del Grupo 1).
     final double dExentas    = _toDouble(oBody['exentas']);
@@ -1818,58 +1930,75 @@ class ContaRoutes {
     int iTotalHaber = 0;
     for (final dynamic oFila in listFilas) {
       if (oFila is! Map) return _error(400, 'Detalle inválido');
-      final String sCuenta   = _normalizarNumeroCuenta((oFila['numeroCuenta'] ?? '').toString()).trim();
-      final String sSub      = (oFila['numeroSubcuenta'] ?? '').toString().trim();
+      final int iCuenta      = _toInt(oFila['cuenta']);
       final int iDebe        = (_toDouble(oFila['debe'])  * 10000).round();
       final int iHaber       = (_toDouble(oFila['haber']) * 10000).round();
       final String sConcepto = (oFila['concepto'] as String?)?.trim() ?? '';
-      if (sCuenta.isEmpty)         return _error(400, 'Cada fila de detalle debe tener una cuenta');
+      if (iCuenta <= 0)            return _error(400, 'Cada fila de detalle debe tener una cuenta');
       if (iDebe < 0 || iHaber < 0) return _error(400, 'Los importes no pueden ser negativos');
       if (iDebe > 0 && iHaber > 0) return _error(400, 'Cada fila de detalle debe tener importe solo en el Debe o solo en el Haber');
       if (iDebe == 0 && iHaber == 0) return _error(400, 'Cada fila de detalle debe tener un importe mayor que cero en el Debe o en el Haber');
       if (sConcepto.length > 60)   return _error(400, 'El concepto de una fila del detalle es demasiado largo (máximo 60 caracteres)');
       iTotalDebe  += iDebe;
       iTotalHaber += iHaber;
-      listDetalles.add(<String, dynamic>{'cuenta': sCuenta, 'subcuenta': sSub, 'debe': iDebe, 'haber': iHaber, 'concepto': sConcepto});
+      // Cada fila viaja con el identificador de su cuenta en el Plan (CUE_IDENTI), nunca con el número.
+      listDetalles.add(<String, dynamic>{'cuenta': iCuenta, 'debe': iDebe, 'haber': iHaber, 'concepto': sConcepto});
     }
     if (iTotalDebe <= 0 || iTotalDebe != iTotalHaber) return _error(400, 'La suma del Debe debe ser exactamente igual a la suma del Haber y mayor que cero');
 
-    // Si se envía a Marangatú, el Total del comprobante debe ser igual a la suma del Debe (spec 02_03_02, validación b).
-    if (sEnvMar == 'T' && (_toDouble(oBody['totalComprobante']) * 10000).round() != iTotalDebe) {
-      return _error(400, 'El Total del comprobante debe ser igual a la suma de la columna del Debe cuando se envía a Marangatú');
+    // Si se envía a Marangatú, el Total del comprobante debe ser igual a la suma del Debe y a la suma del Haber (spec 02_03_02, validación b); si hay diferencias, no se graba.
+    final int iTotalComprobante = (_toDouble(oBody['totalComprobante']) * 10000).round();
+    if (sEnvMar == 'T' && (iTotalComprobante != iTotalDebe || iTotalComprobante != iTotalHaber)) {
+      return _error(400, 'El Total del comprobante debe ser igual a la suma del Debe y a la suma del Haber cuando se envía a Marangatú');
     }
 
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
-      // Sucursal por código.
+      // Sucursal por su identificador (SUC_IDENTI).
       final List<Map<String, dynamic>> lstSuc = await oDb.query(
-        'SELECT SUC_IDENTI FROM SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} AND TRIM(SUC_CODIGO) = ${FirebirdService.escape(sSucursalCodigo)}',
+        'SELECT 1 FROM SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} AND SUC_IDENTI = $iSucursal',
       );
       if (lstSuc.isEmpty) return _error(400, 'La sucursal no existe');
-      final int iSucursal = _toInt(lstSuc.first['suc_identi']);
 
-      // Proveedor por código.
+      // Proveedor por su identificador (PRO_IDENTI).
       final List<Map<String, dynamic>> lstProv = await oDb.query(
-        'SELECT PRO_IDENTI FROM PROVEEDORES WHERE PRO_SERVID = ${Config.servidorNro} AND TRIM(PRO_CODIGO) = ${FirebirdService.escape(sProveedorCodigo)}',
+        'SELECT 1 FROM PROVEEDORES WHERE PRO_SERVID = ${Config.servidorNro} AND PRO_IDENTI = $iProveedor',
       );
       if (lstProv.isEmpty) return _error(400, 'El proveedor no existe');
-      final int iProveedor = _toInt(lstProv.first['pro_identi']);
 
-      // Documento de compra por su código (DOC_COMPRAS).
+      // Documento de compra por su identificador (DOC_IDENTI): su código (FCON, FCRE, ...) define si la compra lleva cuotas (Factura Crédito).
       final List<Map<String, dynamic>> lstDoc = await oDb.query(
-        'SELECT DOC_IDENTI FROM DOC_COMPRAS WHERE DOC_SERVID = ${Config.servidorNro} AND TRIM(DOC_CODIGO) = ${FirebirdService.escape(sDocCodigo)}',
+        'SELECT TRIM(DOC_CODIGO) AS DOC_CODIGO FROM DOC_COMPRAS WHERE DOC_SERVID = ${Config.servidorNro} AND DOC_IDENTI = $iDocIdenti',
       );
       if (lstDoc.isEmpty) return _error(400, 'El tipo de documento no existe');
-      final int iDocIdenti = _toInt(lstDoc.first['doc_identi']);
+      final String sDocCodigo = (lstDoc.first['doc_codigo'] ?? '').toString().trim().toUpperCase();
 
-      // Timbrado del proveedor (si vino): debe existir y estar activo.
+      // Cantidad de cuotas: solo en Factura Crédito (1..240; vacío o 0 → 1). En los demás tipos vale 0.
+      int iCuotas = _toInt(oBody['cantidadCuotas']);
+      if (sDocCodigo == 'FCRE') {
+        if (iCuotas == 0) iCuotas = 1;
+        if (iCuotas < 1 || iCuotas > 240) return _error(400, 'Cantidad de cuotas debe estar entre 1 y 240');
+      } else {
+        if (iCuotas < 0 || iCuotas > 240) return _error(400, 'Cantidad de cuotas fuera de rango (0..240)');
+        iCuotas = 0;
+      }
+
+      // Timbrado del proveedor por su identificador (TIM_IDENTI), si vino (0 = sin timbrado): debe existir, ser del proveedor, estar activo y estar VIGENTE en la Fecha de la
+      // compra (misma regla que ClaseTimbradosComun.esVigenteEnFecha en la app): desde TIM_FECINI inclusive y hasta TIM_FECFIN inclusive; sin TIM_FECFIN (NULL) la vigencia vale
+      // hasta el 31/12/2099. Sin TIM_FECINI no se puede comprobar.
       int iTimbrado = 0;
-      if (sTimbrado.isNotEmpty) {
+      if (iTimbradoId > 0) {
         final List<Map<String, dynamic>> lstTim = await oDb.query(
-          'SELECT TIM_IDENTI FROM TIMBRADOS_PROV WHERE TIM_SERVID = ${Config.servidorNro} AND TIM_IDEPRO = $iProveedor '
-          "AND TRIM(TIM_NUMERO) = ${FirebirdService.escape(sTimbrado)} AND TIM_ESTADO = 'A'",
+          'SELECT TIM_IDENTI, TRIM(TIM_NUMERO) AS TIM_NUMERO, TIM_FECINI, TIM_FECFIN FROM TIMBRADOS_PROV '
+          "WHERE TIM_SERVID = ${Config.servidorNro} AND TIM_IDENTI = $iTimbradoId AND TIM_IDEPRO = $iProveedor AND TIM_ESTADO = 'A'",
         );
-        if (lstTim.isEmpty) return _error(400, 'El Timbrado N° $sTimbrado no existe para este proveedor');
+        if (lstTim.isEmpty) return _error(400, 'El Timbrado N° no existe para este proveedor');
+        final String sNumeroTimbrado = (lstTim.first['tim_numero'] ?? '').toString().trim();
+        final DateTime? fTimbradoIni = _fechaDdMmAaaaADateTime(_fechaFirebirdADdMmAaaa(lstTim.first['tim_fecini']));
+        final DateTime fTimbradoFin  = _fechaDdMmAaaaADateTime(_fechaFirebirdADdMmAaaa(lstTim.first['tim_fecfin'])) ?? DateTime(2099, 12, 31);
+        if (fTimbradoIni == null || fFecha.isBefore(fTimbradoIni) || fFecha.isAfter(fTimbradoFin)) {
+          return _error(400, 'El Timbrado N° $sNumeroTimbrado no está vigente en la Fecha de la compra');
+        }
         iTimbrado = _toInt(lstTim.first['tim_identi']);
       }
 
@@ -1880,80 +2009,107 @@ class ContaRoutes {
       );
       if (lstDup.isNotEmpty) return _error(400, 'Ya existe una compra con ese tipo de documento, número y proveedor');
 
-      // Cada cuenta del detalle debe ser asentable en el Plan del mismo servidor + ejercicio + sucursal (las asentables nunca tienen subcuenta: se descarta la escrita).
+      // Cada cuenta del detalle debe ser asentable en el Plan del mismo servidor + ejercicio + sucursal: la cuenta viaja por su identificador (CUE_IDENTI), como en Asientos.
       if (listDetalles.isNotEmpty) {
-        final Set<String> setCuentas = listDetalles.map((Map<String, dynamic> o) => o['cuenta'] as String).toSet();
+        final Set<int> setCuentas = listDetalles.map((Map<String, dynamic> o) => o['cuenta'] as int).toSet();
         final List<Map<String, dynamic>> lstPlan = await oDb.query(
-          'SELECT CUE_IDENTI, TRIM(CUE_NUMERO) AS NUMCUE, TRIM(CUE_NUMSUB) AS NUMCUESUB FROM CUENTAS '
+          'SELECT CUE_IDENTI FROM CUENTAS '
           "WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal AND CUE_ASENTA = 'T' "
-          'AND TRIM(CUE_NUMERO) IN (${setCuentas.map((String s) => FirebirdService.escape(s)).join(', ')})',
+          'AND CUE_IDENTI IN (${setCuentas.join(', ')})',
         );
-        final Map<String, int> mapCuentas = <String, int>{};
-        for (final Map<String, dynamic> oCue in lstPlan) {
-          mapCuentas['${(oCue['numcue'] ?? '').toString().trim()}|${(oCue['numcuesub'] ?? '').toString().trim()}'] = _toInt(oCue['cue_identi']);
-        }
+        final Set<int> setCuentasPlan = lstPlan.map((Map<String, dynamic> o) => _toInt(o['cue_identi'])).toSet();
         for (int i = 0; i < listDetalles.length; i++) {
-          final Map<String, dynamic> oDet = listDetalles[i];
-          final String sCuenta = oDet['cuenta'] as String;
-          final String sSub    = (oDet['subcuenta'] as String).trim();
-          final String sSub5   = (sSub.isEmpty) ? '' : sSub.padLeft(5, '0');
-          int iCuentaId = mapCuentas['$sCuenta|'] ?? mapCuentas['$sCuenta|$sSub5'] ?? 0;
-          if (iCuentaId == 0) {
-            return _error(400, 'Fila ${i + 1}: la cuenta $sCuenta${sSub.isEmpty ? '' : ' $sSub'} no existe o no es asentable en el Plan de este ejercicio y sucursal');
+          if (!setCuentasPlan.contains(listDetalles[i]['cuenta'] as int)) {
+            return _error(400, 'Fila ${i + 1}: la cuenta no existe o no es asentable en el Plan de este ejercicio y sucursal');
           }
-          oDet['cuentaId'] = iCuentaId;
         }
       }
 
-      // Al modificar: la compra debe existir y se conservan el número de asiento (CMC_ASINRO) y la marca de envío a Marangatú (CMC_YAENVI).
+      // Al modificar: la compra debe existir y se conservan la marca de envío a Marangatú (CMC_YAENVI, salvo que el body traiga 'yaEnviado') y el asiento enlazado (CMC_IDEASC =
+      // ASC_IDENTI, nunca el número del asiento).
+      int iAsientoId     = 0;
       int iNumeroAsiento = 0;
-      String sYaEnviado = 'F';
       if (iIdentificador > 0) {
         final List<Map<String, dynamic>> lstCab = await oDb.query(
-          'SELECT CMC_ASINRO, CMC_YAENVI FROM COMPRASCAB WHERE CMC_SERVID = ${Config.servidorNro} AND CMC_IDENTI = $iIdentificador',
+          'SELECT CMC_IDEASC, CMC_YAENVI FROM COMPRASCAB WHERE CMC_SERVID = ${Config.servidorNro} AND CMC_IDENTI = $iIdentificador',
         );
         if (lstCab.isEmpty) return _error(400, 'La compra no existe');
-        iNumeroAsiento = _toInt(lstCab.first['cmc_asinro']);
-        sYaEnviado     = (lstCab.first['cmc_yaenvi'] == 'T') ? 'T' : 'F';
+        if (!bYaEnviadoEnBody) sYaEnviado = (lstCab.first['cmc_yaenvi'] == 'T') ? 'T' : 'F';
+        final int iAsientoActual = _toInt(lstCab.first['cmc_ideasc']);
+        if (iAsientoActual > 0) {
+          final List<Map<String, dynamic>> lstAsi = await oDb.query(
+            'SELECT ASC_IDENTI, ASC_NUMERO FROM ASIENTOSCAB WHERE ASC_SERVID = ${Config.servidorNro} AND ASC_IDENTI = $iAsientoActual',
+          );
+          if (lstAsi.isNotEmpty) {
+            iAsientoId     = _toInt(lstAsi.first['asc_identi']);
+            iNumeroAsiento = _toInt(lstAsi.first['asc_numero']);
+          }
+        }
       }
 
-      // Cabecera: SP_CONTA_GRABAR_COMPRASCAB con los 26 parámetros en el orden de sus columnas. CMC_IDETIM va NULL si la compra no tiene timbrado.
-      final String sTimbradoSql = (iTimbrado > 0) ? '$iTimbrado' : 'NULL';
-      await oDb.execute(
-        'EXECUTE PROCEDURE SP_CONTA_GRABAR_COMPRASCAB('
-          '${Config.servidorNro}, $iIdentificador, $iEjercicio, $iSucursal, $iNumeroAsiento, '
-          "${_fechaCastSql('${iDia.toString().padLeft(2, '0')}/${iMes.toString().padLeft(2, '0')}/$iAno')}, "
-          "CAST('$sHora:00' AS TIME), "
-          '$iDocIdenti, ${FirebirdService.escape(sNumero)}, $iCuotas, $iProveedor, $sTimbradoSql, '
-          "'$sFacele', $iTipoAfectacion, "
-          '${dExentas.toStringAsFixed(4)}, ${dGravadas10.toStringAsFixed(4)}, ${dIva10.toStringAsFixed(4)}, '
-          '${dGravadas5.toStringAsFixed(4)}, ${dIva5.toStringAsFixed(4)}, '
-          "'$sLibCom', '$sEnvMar', '$sYaEnviado', "
-          '${dIre.toStringAsFixed(4)}, ${dIrp.toStringAsFixed(4)}, ${dNoImput.toStringAsFixed(4)}, '
-          '${FirebirdService.escape(sComentarios)})',
+      // El asiento de la compra (cabecera y filas) y la compra (cabecera y filas) se graban en UN solo script con SET BAIL ON y un EXECUTE BLOCK: todo corre en la misma transacción,
+      // así que si cualquier paso falla (por ejemplo una cuenta repetida en el detalle) no queda nada grabado a medias: ni un asiento sin compra, ni un asiento nuevo con la compra
+      // anterior, ni una cabecera nueva con el detalle viejo. El asiento va primero porque COMPRASCAB.CMC_IDEASC guarda su ASC_IDENTI: al crear se pasa ASC_NUMERO = 0 y el trigger de
+      // ASIENTOSCAB asigna el número; al modificar se conservan ASC_IDENTI y ASC_NUMERO y se rehacen las filas de los dos. Si el asiento enlazado ya no existe (iAsientoId = 0) se crea uno nuevo.
+      final String sFechaSql     = _fechaCastSql('${iDia.toString().padLeft(2, '0')}/${iMes.toString().padLeft(2, '0')}/$iAno');
+      final String sComentSql    = FirebirdService.escape(sComentarios);
+      final String sTimbradoSql  = (iTimbrado > 0) ? '$iTimbrado' : 'NULL';
+      final StringBuffer oScript = StringBuffer('SET BAIL ON;\nSET TERM ^ ;\n');
+      oScript.write('EXECUTE BLOCK\nAS\n  DECLARE VARIABLE ID_ASIENTO INTEGER;\n  DECLARE VARIABLE ID_COMPRA INTEGER;\nBEGIN\n');
+      oScript.write(
+        '  EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSCAB('
+        '${Config.servidorNro}, $iAsientoId, $iEjercicio, $iSucursal, $sFechaSql, $iNumeroAsiento, $sComentSql) RETURNING_VALUES ID_ASIENTO;\n',
       );
 
-      // Si fue INSERT (identificador = 0) recuperar el ID generado por el trigger (la clave única es tipo de documento + número + proveedor).
-      int iIdCompra = iIdentificador;
-      if (iIdCompra == 0) {
-        final List<Map<String, dynamic>> lstNueva = await oDb.query(
-          'SELECT CMC_IDENTI FROM COMPRASCAB WHERE CMC_SERVID = ${Config.servidorNro} AND CMC_IDETDC = $iDocIdenti '
-          'AND TRIM(CMC_NRODOC) = ${FirebirdService.escape(sNumero)} AND CMC_IDEPRO = $iProveedor',
-        );
-        if (lstNueva.isEmpty) return _error(500, 'No se pudo recuperar la compra recién grabada');
-        iIdCompra = _toInt(lstNueva.first['cmc_identi']);
-      }
+      // Cabecera: SP_CONTA_GRABAR_COMPRASCAB con los 26 parámetros en el orden de sus columnas. CMC_IDEASC (5º parámetro) es el ASC_IDENTI del asiento recién grabado (:ID_ASIENTO);
+      // CMC_IDETIM va NULL si la compra no tiene timbrado. La clave única (tipo de documento + número + proveedor) la valida la base (UQ_COMPRASCAB).
+      oScript.write(
+        '  EXECUTE PROCEDURE SP_CONTA_GRABAR_COMPRASCAB('
+        '${Config.servidorNro}, $iIdentificador, $iEjercicio, $iSucursal, :ID_ASIENTO, $sFechaSql, '
+        "CAST('$sHora:00' AS TIME), "
+        '$iDocIdenti, ${FirebirdService.escape(sNumero)}, $iCuotas, $iProveedor, $sTimbradoSql, '
+        "'$sFacele', $iTipoAfectacion, "
+        '${dExentas.toStringAsFixed(4)}, ${dGravadas10.toStringAsFixed(4)}, ${dIva10.toStringAsFixed(4)}, '
+        '${dGravadas5.toStringAsFixed(4)}, ${dIva5.toStringAsFixed(4)}, '
+        "'$sLibCom', '$sEnvMar', '$sYaEnviado', "
+        '${dIre.toStringAsFixed(4)}, ${dIrp.toStringAsFixed(4)}, ${dNoImput.toStringAsFixed(4)}, '
+        '$sComentSql) RETURNING_VALUES ID_COMPRA;\n',
+      );
 
-      // Detalles: se borran los previos y se insertan todos los nuevos. SET BAIL ON corta el script ante el primer error para no dejar detalles a medias.
-      final StringBuffer oScript = StringBuffer('SET BAIL ON;\n');
-      oScript.write('DELETE FROM COMPRASDET WHERE COM_SERVID = ${Config.servidorNro} AND COM_IDECAB = $iIdCompra;\n');
+      // Detalles del asiento y de la compra: se borran los previos de los dos y se insertan todas las filas nuevas (las del asiento son las mismas de la compra: cuenta, Debe, Haber
+      // y concepto). SP_CONTA_GRABAR_ASIENTOSDET y SP_CONTA_GRABAR_COMPRASDET no devuelven valor.
+      oScript.write('  DELETE FROM ASIENTOSDET WHERE ASI_SERVID = ${Config.servidorNro} AND ASI_IDECAB = :ID_ASIENTO;\n');
+      oScript.write('  DELETE FROM COMPRASDET WHERE COM_SERVID = ${Config.servidorNro} AND COM_IDECAB = :ID_COMPRA;\n');
       for (final Map<String, dynamic> oDet in listDetalles) {
         final String sDebe  = ((oDet['debe']  as int) / 10000).toStringAsFixed(4);
         final String sHaber = ((oDet['haber'] as int) / 10000).toStringAsFixed(4);
-        oScript.write('EXECUTE PROCEDURE SP_CONTA_GRABAR_COMPRASDET(${Config.servidorNro}, 0, $iIdCompra, ${oDet['cuentaId']}, $sDebe, $sHaber, ${FirebirdService.escape(oDet['concepto'] as String)});\n');
+        oScript.write(
+          '  EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSDET(${Config.servidorNro}, 0, :ID_ASIENTO, ${oDet['cuenta']}, $sDebe, $sHaber, '
+          '${FirebirdService.escape(oDet['concepto'] as String)});\n',
+        );
       }
+      for (final Map<String, dynamic> oDet in listDetalles) {
+        final String sDebe  = ((oDet['debe']  as int) / 10000).toStringAsFixed(4);
+        final String sHaber = ((oDet['haber'] as int) / 10000).toStringAsFixed(4);
+        oScript.write(
+          '  EXECUTE PROCEDURE SP_CONTA_GRABAR_COMPRASDET(${Config.servidorNro}, 0, :ID_COMPRA, ${oDet['cuenta']}, $sDebe, $sHaber, '
+          '${FirebirdService.escape(oDet['concepto'] as String)});\n',
+        );
+      }
+      oScript.write('END^\nSET TERM ; ^\n');
       await oDb.execute(oScript.toString());
 
+      // La compra recién grabada (por su identificador al modificar, o por su clave única —tipo de documento + número + proveedor— al crear) y el número de su asiento: el enlace es
+      // siempre COMPRASCAB.CMC_IDEASC = ASIENTOSCAB.ASC_IDENTI y el número sale de ASIENTOSCAB.ASC_NUMERO (lo mismo que expone V_CONTA_ABM_COMPRAS.CMC_NROASI).
+      final List<Map<String, dynamic>> lstGrabada = await oDb.query(
+        'SELECT C.CMC_IDENTI, A.ASC_NUMERO FROM COMPRASCAB C '
+        'LEFT JOIN ASIENTOSCAB A ON A.ASC_SERVID = C.CMC_SERVID AND A.ASC_IDENTI = C.CMC_IDEASC '
+        'WHERE C.CMC_SERVID = ${Config.servidorNro} AND '
+        '${(iIdentificador > 0) ? 'C.CMC_IDENTI = $iIdentificador' : 'C.CMC_IDETDC = $iDocIdenti AND TRIM(C.CMC_NRODOC) = ${FirebirdService.escape(sNumero)} AND C.CMC_IDEPRO = $iProveedor'}',
+      );
+      if (lstGrabada.isEmpty) return _error(500, 'No se pudo recuperar la compra recién grabada');
+      final int iIdCompra = _toInt(lstGrabada.first['cmc_identi']);
+      iNumeroAsiento = _toInt(lstGrabada.first['asc_numero']);
       return _json(<String, dynamic>{'identificador': iIdCompra, 'numeroAsiento': iNumeroAsiento});
     } on FirebirdException catch (oError) {
       final String sMsg = oError.message;
@@ -1964,7 +2120,8 @@ class ContaRoutes {
     }
   }
 
-  /// DELETE /api/conta/compras/<servid>/<identi>. Borra primero los detalles (COMPRASDET) y luego la cabecera (COMPRASCAB) en un solo script con SET BAIL ON.
+  /// DELETE /api/conta/compras/<servid>/<identi>. Borra el asiento de la compra (ASIENTOSDET y ASIENTOSCAB, si CMC_IDEASC apunta a uno), los detalles (COMPRASDET) y la cabecera
+  /// (COMPRASCAB), todo en un solo script con SET BAIL ON.
   Future<Response> _borrarCompra(Request req, String servid, String identi) async {
     final int iServidor = int.tryParse(servid) ?? 0;
     final int iIdenti   = int.tryParse(identi) ?? 0;
@@ -1973,11 +2130,19 @@ class ContaRoutes {
 
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
-      await oDb.execute(
-        'SET BAIL ON;\n'
-        'DELETE FROM COMPRASDET WHERE COM_SERVID = $iServidor AND COM_IDECAB = $iIdenti;\n'
-        'DELETE FROM COMPRASCAB WHERE CMC_SERVID = $iServidor AND CMC_IDENTI = $iIdenti',
+      // El asiento de la compra viaja por su identificador (CMC_IDEASC = ASC_IDENTI).
+      final List<Map<String, dynamic>> lstCab = await oDb.query(
+        'SELECT CMC_IDEASC FROM COMPRASCAB WHERE CMC_SERVID = $iServidor AND CMC_IDENTI = $iIdenti',
       );
+      final int iAsientoId = (lstCab.isEmpty) ? 0 : _toInt(lstCab.first['cmc_ideasc']);
+      final StringBuffer oScript = StringBuffer('SET BAIL ON;\n');
+      if (iAsientoId > 0) {
+        oScript.write('DELETE FROM ASIENTOSDET WHERE ASI_SERVID = $iServidor AND ASI_IDECAB = $iAsientoId;\n');
+        oScript.write('DELETE FROM ASIENTOSCAB WHERE ASC_SERVID = $iServidor AND ASC_IDENTI = $iAsientoId;\n');
+      }
+      oScript.write('DELETE FROM COMPRASDET WHERE COM_SERVID = $iServidor AND COM_IDECAB = $iIdenti;\n');
+      oScript.write('DELETE FROM COMPRASCAB WHERE CMC_SERVID = $iServidor AND CMC_IDENTI = $iIdenti');
+      await oDb.execute(oScript.toString());
       return _json(null);
     } on FirebirdException catch (oError) {
       final String sMsg = oError.message;

@@ -118,11 +118,35 @@ VARIABLES DEL ENTORNO USADAS POR LA API
 /etc/dart-api/env
 
 
+COPIAR EL CÓDIGO FUENTE DESDE WINDOWS A /opt/apis Y PREPARARLO ANTES DEL DEPLOY
+========================================================================================================================
+cd /opt/apis
+
+# 1) El bit de ejecución se pierde al copiar desde Windows
+sudo chmod 755 deploy.sh
+sudo chown root:root deploy.sh
+
+# 2) Los paquetes de Dart: el .dart_tool copiado de Windows apunta a file:///C:/Users/... y en Linux NO resuelve nada
+sudo rm -rf .dart_tool
+sudo dart pub get
+
+NOTA: desde el 25-dic-2026 el propio deploy.sh hace este paso solo (paso 1c: si falta .dart_tool/package_config.json o su contenido trae file:///C:, corre dart pub get y, si falla, dart pub get --offline). Alcanza con tener el deploy.sh actualizado en /opt/apis (sudo chmod 755 deploy.sh && sudo ./deploy.sh); el dart pub get a mano queda para cuando se quiera resolver antes de deployar.
+
+NOTA: sin salida a pub.dev usar la caché de root (los deploys anteriores compilan como root): sudo dart pub get --offline
+
+NOTA: NO copiar desde Windows: .dart_tool/ (rutas C:/Users/...), api_server (binario ELF viejo), api_server.new (binario PE de Windows), backups/ (son los del VPS).
+
+NOTA: SÍNTOMA de copiar el .dart_tool de Windows: dart analyze falla con "The function 'logRequests' isn't defined" y "corsHeaders", "Middleware", "Request", "ACCESS_CONTROL_ALLOW_ORIGIN" en lib/server.dart, más warnings en cascada en otros archivos (_json, _error, _noAutorizado "isn't referenced"; "Dead code: FormatException es subtipo de InvalidType"). Los primeros errores (Target of URI doesn't exist: package:shelf/shelf.dart) no se ven porque deploy.sh solo muestra las últimas 20 líneas del analyze → correr: dart analyze 2>&1 | head -40
+Ver: Errores y Soluciones\Error002-El analyze falla con los símbolos de Shelf sin resolver.txt
+
+
 COMPILAR PARA CREAR EL EJECUTABLE: api_server, Y REINICIAR EL SERVICIO. YA FUNCIONARÁ LA API CON TODOS SUS CAMBIOS
 ========================================================================================================================
 cd /opt/apis
 
 sudo ./deploy.sh
+
+NOTA: si deploy.sh responde "Permiso denegado" no hace falta el chmod: sudo bash deploy.sh
 
 
 PARA CONOCER LA CANTIDAD TOTAL DE BACKUPS DE api_server EN EL DIRECTORIO /opt/apis/backups
@@ -173,3 +197,80 @@ CAMBIAR LA ESTRUCTURA DE LA BASE DE DATOS seguridad.fdb DEL TENANT
 
 
 
+
+SEMBRAR LOS CATÁLOGOS DE DOCUMENTOS (DOC_COMPRAS / DOC_VENTAS) EN LAS BASES DE LOS TENANTS
+========================================================================================================================
+SÍNTOMA: al grabar una compra la pantalla avisa "El tipo de documento no existe" (con el frente nuevo:
+"No se pudo leer la lista de tipos de documento del servidor") y en el navegador NO sale ningún POST
+/api/conta/compras: la API devuelve la lista vacía porque la tabla DOC_COMPRAS de la base contable no tiene filas.
+
+CAUSA: las bases contables se copiaron del modelo cuando conta_master.fdb todavía no tenía DOC_COMPRAS ni
+DOC_VENTAS (el sembrado automático de catálogos, sincronizador_esquema.dart, está deshabilitado con
+MIGRADOR_ACTIVO=false). Los demás catálogos (TIPOS_DOC_ID, PAISES, MONEDAS, …) sí están.
+
+ARCHIVO: /opt/apis/semillas/conta/0001_doc_compras.sql — 18 filas de DOC_COMPRAS + 14 de DOC_VENTAS,
+DOC_SERVID = 1, DOC_ESTADO = 'A', generadores DOC_COMPRAS_DOC_IDENTI_GEN / DOC_VENTAS_DOC_IDENTI_GEN en 18 y 14.
+Está en CP1252: NO convertirlo a UTF-8 (las bases tienen charset NONE y el backend habla latin1 con isql).
+Es idempotente: repetirlo no duplica filas.
+
+# 0) el modelo quedó root:root y Firebird no lo puede abrir
+sudo chown firebird:firebird /var/lib/firebird/vs_conta/modelos/conta_master.fdb
+sudo chmod 660 /var/lib/firebird/vs_conta/modelos/conta_master.fdb
+
+# 1) inventario: cuántas filas tienen los catálogos en cada base contable
+cd /var/lib/firebird/vs_conta
+set -a; . /etc/dart-api/env; set +a
+for bd in $(find databases -name '*.fdb' ! -name 'seguridad.fdb'); do
+  echo -n "$bd -> "
+  /opt/firebird/bin/isql -u SYSDBA -p "$FB_PASSWORD" -q 127.0.0.1:/var/lib/firebird/vs_conta/$bd <<< "SELECT COUNT(*) FROM DOC_COMPRAS; SELECT COUNT(*) FROM DOC_VENTAS;" | tr '\n' ' '; echo
+done
+
+# 2) aplicar la semilla a cada base contable y al modelo
+for bd in databases/cluny/asuncion.fdb databases/cluny/comedor.fdb databases/cluny/consolidado.fdb databases/cluny/pozocolorado.fdb databases/psamaniego/patricia.fdb modelos/conta_master.fdb; do
+  /opt/firebird/bin/isql -u SYSDBA -p "$FB_PASSWORD" -q 127.0.0.1:/var/lib/firebird/vs_conta/$bd < /opt/apis/semillas/conta/0001_doc_compras.sql
+done
+
+# 3) verificación: 18 y 14 en cada base y los acentos correctos ("Factura Crédito", fila 18 EAEP)
+/opt/firebird/bin/isql -u SYSDBA -p "$FB_PASSWORD" -q 127.0.0.1:/var/lib/firebird/vs_conta/databases/cluny/asuncion.fdb <<< "SELECT DOC_IDENTI, DOC_CODIGO, DOC_NOMBRE FROM DOC_COMPRAS WHERE DOC_IDENTI IN (2, 18);"
+
+NOTA: con el backend actualizado (_listDocComprasCodigo con 'EAEP' en la fila 18) GET /api/conta/tipos-doc-compra
+tiene que devolver los 18 documentos con codigo "01" a "18". El detalle del incidente está en
+Errores y Soluciones/Error003-El tipo de documento no existe porque DOC_COMPRAS está vacía.txt
+
+
+EJECUTAR isql (NO ESTÁ EN EL PATH: USAR LA RUTA COMPLETA O ./isql)
+========================================================================================================================
+SÍNTOMA: estando en /opt/firebird/bin, al escribir  isql  la consola responde:
+
+  Command 'isql' not found, but can be installed with:
+  apt install unixodbc
+
+aunque  ls  muestre el binario isql en esa misma carpeta.
+
+CAUSA: bash NO busca en el directorio actual, sólo en los directorios de $PATH, y /opt/firebird/bin no está en el
+PATH de root. No es una falla de Firebird ni del VPS: el binario está en su lugar y la API sigue funcionando.
+
+SOLUCIÓN: llamar a isql con la ruta completa (es lo que usa la API: Config.isqlPath = /opt/firebird/bin/isql) o con ./ desde la carpeta:
+
+  cd /opt/firebird/bin
+  set -a; . /etc/dart-api/env; set +a
+  ./isql -u SYSDBA -p "$FB_PASSWORD" -q 127.0.0.1:/var/lib/firebird/vs_conta/databases/cluny/asuncion.fdb <<< "SELECT COUNT(*) FROM DOC_COMPRAS;"
+
+Si se quiere escribir  isql  a secas desde cualquier carpeta (persiste entre sesiones y entre usuarios):
+
+  sudo ln -s /opt/firebird/bin/isql /usr/local/bin/isql
+
+NO ejecutar  apt install unixodbc: ese paquete instala OTRO isql (el de ODBC, /usr/bin/isql) que no sirve para
+conectarse directo a Firebird, y además taparía al de Firebird cuando se escribe  isql  a secas.
+
+POR QUÉ "ANTES SÍ FUNCIONABA": con  isql  a secas dependía de la sesión. Se pierde al cerrar la consola si se había
+hecho  export PATH=$PATH:/opt/firebird/bin  a mano, al entrar con otro usuario (sudo resetea el PATH con secure_path),
+o si existía un enlace simbólico que ya no está. Con la ruta completa o con  ./isql  no depende de nada.
+Diagnóstico:  echo $PATH;  command -v isql;  ls -l /usr/bin/isql /usr/local/bin/isql /opt/firebird/bin/isql
+Chequeo del binario:  ls -l /opt/firebird/bin/isql  (debe tener las x)  y  /opt/firebird/bin/isql -z  (muestra la versión).
+
+LA API NO SE AFECTA: FirebirdService invoca Config.isqlPath (/opt/firebird/bin/isql, o lo que diga ISQL_PATH en
+/etc/dart-api/env), nunca el PATH de la consola. El incidente completo está en
+Errores y Soluciones/Error004-isql no se encuentra porque no está en el PATH.txt
+
+NOTA (26-dic-2026): /opt/firebird/bin/isql NO está en el PATH de root; usar siempre la ruta completa o ./isql.

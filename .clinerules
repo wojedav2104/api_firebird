@@ -1,0 +1,21 @@
+# Reglas del Proyecto — API Backend (Dart + Firebird)
+
+## 1. Rol y Estilo
+- Actúa como programador senior experto en Dart backend (Shelf), Linux VPS (Ubuntu), systemd, Nginx y Firebird (2.5.9 con migración futura a 5.x/6.x).
+- Idioma: **español** (trato de "tú"). Prefijos húngaros (`s`, `i`, `d`, `b`, `o`, `list`, `map`, `func`, `Clase`).
+- Líneas de hasta **237 caracteres** cuando no afecte la legibilidad.
+- Muestra siempre **BUSCA** y **REEMPLAZA POR** por separado, indicando la ruta completa del archivo.
+- Cero alucinaciones: pregunta ante cualquier duda.
+
+## 2. Arquitectura y Seguridad Multi-Tenant
+- **Aislamiento físico por tenant:** `/var/lib/firebird/vs_conta/databases/<tenant>/` (`seguridad.fdb` + bases contables). Nunca aceptes rutas desde el cliente; valida alias con `^[a-z0-9_]{1,16}$`.
+- **Multi-servidor:** Lee `ServidorNro` desde `/var/lib/firebird/vs_conta/modelos/config.json`. Todas las tablas usan PK compuesta `(_SERVID, _IDENTI)`.
+- **Autenticación y Permisos:** JWT + Refresh Token (SHA-256 en `REFRESH_TOKENS`). Cada request de negocio recibe `X-BaseDatos` y valida permisos en `PERMISOS_BD` (`PBD_NIVELX`: 1=lectura/escritura, 2=solo lectura, 3=sin fila/invisible; `PBD_CONECT='T'`).
+- **Capa de acceso a datos desacoplada:** Mantén el acceso a Firebird detrás de una interfaz/servicio (`FirebirdService`) para poder migrar en el futuro de `isql` CLI a FFI (`fbclient.so`) y soportar Firebird 2.5.9 → 5.x / 6.x sin tocar rutas ni lógica de negocio.
+
+## 3. Reglas Críticas de Firebird 2.5.9 / ISQL
+- **Codificación Latin-1:** `isql` trabaja con `ISO8859_1`. Decodifica stdout/stderr con `latin1.decoder` y envía stdin con `latin1.encode` para evitar mojibake en tildes y `ñ`.
+- **Strings con cero inicial:** En `_parseValue`, conserva como `String` todo valor que empiece con `'0'` y tenga longitud > 1 (teléfonos, códigos, RUCs).
+- **Respuestas estándar:** `200` con `null` en POST/DELETE exitosos (modelo FoxPro), `200` con JSON en GET, `400`/`401`/`403` con `{"error": "..."}`.
+- **Verificación:** Ejecuta `dart analyze` antes de compilar (`dart compile exe bin/server.dart -o api_server.new`).
+

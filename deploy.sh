@@ -31,6 +31,7 @@ Opciones:
   --help, -h        Mostrar esta ayuda
 
 Ciclo:
+  0. dart pub get automático si .dart_tool falta o viene de Windows
   1. Pre-flight (root, paths, dart, curl, systemd unit)
   2. dart analyze (salteable)
   3. dart compile exe → api_server.new
@@ -111,6 +112,27 @@ DIR_BACKUP_MIGRADOR="/var/lib/firebird/vs_conta/backups"
 mkdir -p "$DIR_BACKUP_MIGRADOR"
 chown "$USUARIO:$GRUPO" "$DIR_BACKUP_MIGRADOR"
 ok "Respaldos del migrador: $DIR_BACKUP_MIGRADOR (dueño $USUARIO)"
+
+# ── 1c. Paquetes de Dart ───────────────────────────────────────────────────
+# Al copiar la carpeta desde Windows viene .dart_tool/package_config.json con
+# rutas file:///C:/Users/... que en Linux no resuelven ningún paquete (shelf,
+# shelf_router, shelf_cors_headers, dart_jsonwebtoken): dart analyze explota
+# con una cascada de errores de símbolos y warnings de "isn't referenced" que
+# no tienen nada que ver con el código. Si falta o es de Windows, se regenera acá.
+if [ ! -f .dart_tool/package_config.json ] \
+   || grep -q 'file:///C:' .dart_tool/package_config.json 2>/dev/null \
+   || grep -q 'file:///c%3A' .dart_tool/package_config.json 2>/dev/null; then
+  paso "Paquetes de Dart (dart pub get)"
+  rm -rf .dart_tool
+  if ! dart pub get; then
+    aviso "'dart pub get' falló. Reintentando con la caché local (--offline)"
+    if ! dart pub get --offline; then
+      error "No se pudieron resolver los paquetes de Dart. Revisá pubspec.yaml / pubspec.lock y la caché de pub."
+      exit 1
+    fi
+  fi
+  ok "Paquetes de Dart resueltos"
+fi
 
 # ── 2. dart analyze (opcional) ─────────────────────────────────────────────
 if [ "$SKIP_ANALYZE" -eq 0 ]; then
