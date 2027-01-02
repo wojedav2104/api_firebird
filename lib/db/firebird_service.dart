@@ -70,14 +70,18 @@ class FirebirdService {
       ['-q', databasePath],
       environment: {'ISC_USER': user, 'ISC_PASSWORD': password},
     );
-    process.stdin.add(latin1.encode(script));
-    await process.stdin.close();
+    // Los lectores de stdout/stderr se enganchan ANTES de escribir en stdin y el cierre de stdin NO se espera:
+    // si isql llena el buffer del pipe de salida (scripts con mucho SQL o mucha salida) nadie lee stdout, isql se
+    // bloquea, deja de consumir stdin y `stdin.close()` no termina nunca (deadlock de pipes; el timeout no corría).
     final stdoutF = process.stdout.transform(latin1.decoder).join();
     final stderrF = process.stderr.transform(latin1.decoder).join();
+    final exitF = process.exitCode;
+    process.stdin.add(latin1.encode(script));
+    unawaited(process.stdin.close().catchError((Object _) {}));
     String stdoutStr, stderrStr;
     int exitCode;
     try {
-      final results = await Future.wait([stdoutF, stderrF, process.exitCode]).timeout(timeout);
+      final results = await Future.wait([stdoutF, stderrF, exitF]).timeout(timeout);
       stdoutStr = results[0] as String;
       stderrStr = results[1] as String;
       exitCode = results[2] as int;

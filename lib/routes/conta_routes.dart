@@ -40,9 +40,11 @@ class ContaRoutes {
     r.delete('/api/conta/timbrados-proveedores/<servid|[0-9]+>/<identi|[0-9]+>', _borrarTimbradoProveedor);
     r.get('/api/conta/cuentas', _listarCuentas);
     r.post('/api/conta/cuentas', _grabarCuenta);
+    r.post('/api/conta/cuentas/copiar', _copiarCuentas);
     r.delete('/api/conta/cuentas/<servid|[0-9]+>/<identi|[0-9]+>', _borrarCuenta);
     r.get('/api/conta/cuentas-asignadas', _listarCuentasAsignadas);
     r.post('/api/conta/cuentas-asignadas', _grabarCuentaAsignada);
+    r.post('/api/conta/cuentas-asignadas/copiar', _copiarCuentasAsignadas);
     r.delete('/api/conta/cuentas-asignadas/<servid|[0-9]+>/<identi|[0-9]+>', _borrarCuentaAsignada);
     r.get('/api/conta/asientos', _listarAsientos);
     r.post('/api/conta/asientos', _grabarAsiento);
@@ -55,6 +57,15 @@ class ContaRoutes {
     r.get('/api/conta/ventas',          _listarVentas);
     r.post('/api/conta/ventas',         _grabarVenta);
     r.delete('/api/conta/ventas/<servid|[0-9]+>/<identi|[0-9]+>', _borrarVenta);
+    r.get('/api/conta/retenciones-clientes',      _listarRetencionesClientes);
+    r.post('/api/conta/retenciones-clientes',     _grabarRetencionCliente);
+    r.delete('/api/conta/retenciones-clientes/<servid|[0-9]+>/<identi|[0-9]+>', _borrarRetencionCliente);
+    r.get('/api/conta/retenciones-proveedores',      _listarRetencionesProveedores);
+    r.post('/api/conta/retenciones-proveedores',     _grabarRetencionProveedor);
+    r.delete('/api/conta/retenciones-proveedores/<servid|[0-9]+>/<identi|[0-9]+>', _borrarRetencionProveedor);
+    r.get('/api/conta/cobranzas',      _listarCobranzas);
+    r.post('/api/conta/cobranzas',     _grabarCobranza);
+    r.delete('/api/conta/cobranzas/<servid|[0-9]+>/<identi|[0-9]+>', _borrarCobranza);
     return r;
   }
 
@@ -121,28 +132,29 @@ class ContaRoutes {
   }
 
   /// Mapea la fila de V_CONTA_ABM_EMPRESA al JSON que consumirá Flutter. Los booleanos y códigos numéricos se convierten a sus valores internos ('T'→'SI', 1→'GEN', etc.).
+  /// Los identificadores y el ejercicio van como números (el driver devuelve las columnas como texto en algunas versiones: _toInt los normaliza).
   Map<String, dynamic> _empresaDesdeFila(Map<String, dynamic> o) {
     return <String, dynamic>{
-      'servidor'               : o['emp_servid'],
-      'identificador'          : o['emp_identi'],
+      'servidor'               : _toInt(o['emp_servid']),
+      'identificador'          : _toInt(o['emp_identi']),
       'nombre'                 : (o['emp_nombre'] ?? '').toString(),
       'apellidos'              : (o['emp_apepro'] ?? '').toString(),
       'nombres'                : (o['emp_nompro'] ?? '').toString(),
       'ramo'                   : (o['emp_ramoxx'] ?? '').toString(),
       'direccion'              : (o['emp_direcc'] ?? '').toString(),
       'telefono'               : (o['emp_telefo'] ?? '').toString(),
-      'pais'                   : o['emp_idepai'],
+      'pais'                   : _toInt(o['emp_idepai']),
       'paisCodigo'             : (o['emp_codpai'] ?? '').toString().trim(),
       'paisNombre'             : (o['emp_nompai'] ?? '').toString(),
       'paisEtiqueta'           : (o['emp_cnpais'] ?? '').toString(),
-      'localidad'              : o['emp_ideloc'],
+      'localidad'              : _toInt(o['emp_ideloc']),
       'localidadCodigo'        : (o['emp_codloc'] ?? '').toString().trim(),
       'localidadNombre'        : (o['emp_nomloc'] ?? '').toString(),
       'localidadEtiqueta'      : (o['emp_cnloca'] ?? '').toString(),
       'departamento'           : (o['emp_cndepa'] ?? '').toString(),
       'email'                  : (o['emp_emailx'] ?? '').toString(),
       'ruc'                    : (o['emp_nroide'] ?? '').toString(),
-      'ejercicio'              : o['emp_ejecon'],
+      'ejercicio'              : _toInt(o['emp_ejecon']),
       'emiteFacturaElectronica': _siNo(o['emp_facele']),
       'iva'                    : _codigoIva(o['emp_cuaiva']),
       'ire'                    : _codigoIre(o['emp_cuaire']),
@@ -232,16 +244,17 @@ class ContaRoutes {
     }
   }
 
+  /// Mapea la fila de V_CONTA_ABM_SUCURSALES al JSON. El servidor, el identificador y la localidad van como números (ver _toInt).
   Map<String, dynamic> _sucursalDesdeFila(Map<String, dynamic> o) {
     return <String, dynamic>{
-      'servidor'         : o['suc_servid'],
-      'identificador'    : o['suc_identi'],
+      'servidor'         : _toInt(o['suc_servid']),
+      'identificador'    : _toInt(o['suc_identi']),
       'codigo'           : (o['suc_codigo']  ?? '').toString().trim(),
       'nombre'           : (o['suc_nombre']  ?? '').toString(),
       'etiqueta'         : (o['suc_cnsucu']  ?? '').toString(),
       'direccion'        : (o['suc_direcc']  ?? '').toString(),
       'telefono'         : (o['suc_telefo']  ?? '').toString(),
-      'localidad'        : o['suc_ideloc'],
+      'localidad'        : _toInt(o['suc_ideloc']),
       'localidadCodigo'  : (o['suc_codloc']  ?? '').toString().trim(),
       'localidadNombre'  : (o['suc_nomloc']  ?? '').toString(),
       'localidadEtiqueta': (o['suc_cnloca']  ?? '').toString(),
@@ -311,7 +324,7 @@ class ContaRoutes {
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
       final List<Map<String, dynamic>> lst = await oDb.query(
-        'SELECT CON_SERVID, CON_IDENTI, CON_IDESUC, CON_CODSUC, CON_NOMSUC, CON_CNSUCU, CON_CARMAR, CON_HORBAC, CON_CANBAC '
+        'SELECT CON_SERVID, CON_IDENTI, CON_IDESUC, CON_CODSUC, CON_NOMSUC, CON_CNSUCU, CON_CARMAR, CON_RETIVA, CON_RETREN, CON_HORBAC, CON_CANBAC '
         'FROM V_CONTA_ABM_CONFIGURACION WHERE CON_SERVID = ${Config.servidorNro}',
       );
       return _json(lst.map(_configuracionDesdeFila).toList());
@@ -322,15 +335,17 @@ class ContaRoutes {
 
   Map<String, dynamic> _configuracionDesdeFila(Map<String, dynamic> o) {
     return <String, dynamic>{
-      'servidor'         : o['con_servid'],
-      'identificador'    : o['con_identi'],
-      'sucursal'         : o['con_idesuc'],
-      'sucursalCodigo'   : (o['con_codsuc']  ?? '').toString().trim(),
-      'sucursalNombre'   : (o['con_nomsuc']  ?? '').toString(),
-      'sucursalEtiqueta' : (o['con_cnsucu']  ?? '').toString(),
-      'carpetaMarangatu' : (o['con_carmar']  ?? '').toString(),
-      'horaBackup'       : _soloHoraMm(o['con_horbac']),
-      'cantidadBackups'  : o['con_canbac'],
+      'servidor'                 : o['con_servid'],
+      'identificador'            : o['con_identi'],
+      'sucursal'                 : o['con_idesuc'],
+      'sucursalCodigo'           : (o['con_codsuc']  ?? '').toString().trim(),
+      'sucursalNombre'           : (o['con_nomsuc']  ?? '').toString(),
+      'sucursalEtiqueta'         : (o['con_cnsucu']  ?? '').toString(),
+      'carpetaMarangatu'         : (o['con_carmar']  ?? '').toString(),
+      'retencionIvaPorcentaje'   : o['con_retiva'],
+      'retencionRentaPorcentaje' : o['con_retren'],
+      'horaBackup'               : _soloHoraMm(o['con_horbac']),
+      'cantidadBackups'          : o['con_canbac'],
     };
   }
 
@@ -364,6 +379,13 @@ class ContaRoutes {
     final int iCantidad = _toInt(oBody['cantidadBackups']);
     if (iCantidad < 1 || iCantidad > 100) return _error(400, 'Cantidad de backups debe estar entre 1 y 100');
 
+    // Porcentajes de retención (CON_RETIVA y CON_RETREN): son el valor por defecto de los campos «Retención I.V.A. %» y «Retención Renta %» de
+    // Retenciones a Clientes y Retenciones a Proveedores. Rango 0..100 (dominio D_PORCENTAJE_1). Si la clave no llega (frontend anterior) se usa el DEFAULT de la columna.
+    final int iRetIva = oBody.containsKey('retencionIvaPorcentaje') ? _toInt(oBody['retencionIvaPorcentaje']) : 30;
+    if (iRetIva < 0 || iRetIva > 100) return _error(400, 'Porcentaje de retención de I.V.A. debe estar entre 0 y 100');
+    final int iRetRenta = oBody.containsKey('retencionRentaPorcentaje') ? _toInt(oBody['retencionRentaPorcentaje']) : 10;
+    if (iRetRenta < 0 || iRetRenta > 100) return _error(400, 'Porcentaje de retención de la renta debe estar entre 0 y 100');
+
     // carpetaMarangatu: ruta por convención <MARANGATU_ROOT>/<tenant>/. No la envía el cliente (el usuario final no la edita). El operador del VPS puede overridearla por SQL directamente en CONFIGURACION.CON_CARMAR si hace falta. La carpeta física la crea el módulo de generación de Marangatú cuando se implemente.
     final String sCarpeta = '${Config.marangatuRoot}/${oClaims.tenant}/';
     if (sCarpeta.length > 100) return _error(500, 'Ruta de Marangatú demasiado larga (${sCarpeta.length} > 100)');
@@ -375,6 +397,8 @@ class ContaRoutes {
           '${Config.servidorNro}, 1, '
           '$iSucursal, '
           '${FirebirdService.escape(sCarpeta)}, '
+          '$iRetIva, '
+          '$iRetRenta, '
           "CAST('$sHora:00' AS TIME), "
           '$iCantidad)',
       );
@@ -927,14 +951,12 @@ class ContaRoutes {
 
   /// 1..3 → 'GEN'/'SIM'/'NPG'.
   String _codigoIva(dynamic v) {
-    final int i = (v is num) ? v.toInt() : 1;
-    switch (i) { case 1: return 'GEN'; case 2: return 'SIM'; case 3: return 'NPG'; default: return 'GEN'; }
+    switch (_toInt(v)) { case 1: return 'GEN'; case 2: return 'SIM'; case 3: return 'NPG'; default: return 'GEN'; }
   }
 
   /// 1..4 → 'GEN'/'SIM'/'RES'/'NPG'.
   String _codigoIre(dynamic v) {
-    final int i = (v is num) ? v.toInt() : 1;
-    switch (i) { case 1: return 'GEN'; case 2: return 'SIM'; case 3: return 'RES'; case 4: return 'NPG'; default: return 'GEN'; }
+    switch (_toInt(v)) { case 1: return 'GEN'; case 2: return 'SIM'; case 3: return 'RES'; case 4: return 'NPG'; default: return 'GEN'; }
   }
 
   Response _json(dynamic d) => Response.ok(jsonEncode(d), headers: <String, String>{'Content-Type': 'application/json; charset=utf-8'});
@@ -966,12 +988,13 @@ class ContaRoutes {
     }
   }
 
-  /// Mapea la fila de V_CONTA_ABM_CUENTAS al JSON. Nota: la columna de vista `CUE_ALTSUP` es en realidad el CUE_ALTNOM del árbol alternativo (nombre).
+  /// Mapea la fila de V_CONTA_ABM_CUENTAS al JSON. Nota: la columna de vista `CUE_ALTSUP` es en realidad el CUE_ALTNOM del árbol alternativo (nombre). Los identificadores y
+  /// los números (servidor, identificador, ejercicio, sucursal, cuenta superior y niveles) van como números: _toInt normaliza el texto que devuelve el driver.
   Map<String, dynamic> _cuentaDesdeFila(Map<String, dynamic> o) => <String, dynamic>{
-    'servidor'                  : o['cue_servid'],
-    'identificador'             : o['cue_identi'],
-    'ejercicio'                 : o['cue_anoeje'],
-    'sucursal'                  : o['cue_idesuc'],
+    'servidor'                  : _toInt(o['cue_servid']),
+    'identificador'             : _toInt(o['cue_identi']),
+    'ejercicio'                 : _toInt(o['cue_anoeje']),
+    'sucursal'                  : _toInt(o['cue_idesuc']),
     'sucursalCodigo'            : (o['cue_codsuc'] ?? '').toString().trim(),
     'sucursalNombre'            : (o['cue_nomsuc'] ?? '').toString(),
     'sucursalEtiqueta'          : (o['cue_cnsucu'] ?? '').toString(),
@@ -979,16 +1002,16 @@ class ContaRoutes {
     'numeroSubcuenta'           : (o['cue_numsub'] ?? '').toString().trim(),
     'nombre'                    : (o['cue_nombre'] ?? '').toString(),
     'etiquetaCuenta'            : (o['cue_nsncue'] ?? '').toString(),
-    'cuentaSuperior'            : o['cue_idesup'],
+    'cuentaSuperior'            : _toInt(o['cue_idesup']),
     'cuentaSuperiorEtiqueta'    : (o['cue_nnsupe'] ?? '').toString(),
-    'nivel'                     : o['cue_nivelx'],
+    'nivel'                     : _toInt(o['cue_nivelx']),
     'asentable'                 : _siNo(o['cue_asenta']),
     'numeroCuentaAlt'           : (o['cue_altnum'] ?? '').toString().trim(),
     'numeroSubcuentaAlt'        : (o['cue_altsub'] ?? '').toString().trim(),
     'nombreAlt'                 : (o['cue_altsup'] ?? '').toString(),
-    'cuentaSuperiorAlt'         : o['cue_ideals'],
+    'cuentaSuperiorAlt'         : _toInt(o['cue_ideals']),
     'cuentaSuperiorAltEtiqueta' : (o['cue_nnalts'] ?? '').toString(),
-    'nivelAlt'                  : o['cue_altniv'],
+    'nivelAlt'                  : _toInt(o['cue_altniv']),
     'asentableAlt'              : (o['cue_altase'] == null) ? '' : _siNo(o['cue_altase']),
     'estado'                    : (o['cue_estado'] ?? 'A').toString(),
   };
@@ -1199,10 +1222,239 @@ class ContaRoutes {
     }
   }
 
+  /// Las cuentas de [lstCuentas] ordenadas para insertarlas de arriba hacia abajo: primero las raíces (o las que tienen un padre que no está en la lista) y después cada hija,
+  /// recién cuando su padre ya está puesto. Recorre el árbol de CUE_IDESUP y no se confía en CUE_NIVELX, por si el árbol tuviera niveles desparejos. Lo que no se pueda ubicar
+  /// (un ciclo en los datos) se agrega al final para que el script falle con el error real de la base.
+  List<Map<String, dynamic>> _ordenarCuentasPadresAntesQueHijas(List<Map<String, dynamic>> lstCuentas) {
+    final Set<int>                               setIds    = <int>{ for (final Map<String, dynamic> o in lstCuentas) _toInt(o['cue_identi']) };
+    final Map<int, List<Map<String, dynamic>>>   mapHijas  = <int, List<Map<String, dynamic>>>{};
+    final List<Map<String, dynamic>>             lstRaices = <Map<String, dynamic>>[];
+    for (final Map<String, dynamic> o in lstCuentas) {
+      final int iId      = _toInt(o['cue_identi']);
+      final int iIdPadre = _toInt(o['cue_idesup']);
+      if (iIdPadre <= 0 || iIdPadre == iId || !setIds.contains(iIdPadre)) {
+        lstRaices.add(o);
+      } else {
+        (mapHijas[iIdPadre] ??= <Map<String, dynamic>>[]).add(o);
+      }
+    }
+    final List<Map<String, dynamic>> lstOrden   = <Map<String, dynamic>>[];
+    final Set<int>                   setPuestas = <int>{};
+    final List<Map<String, dynamic>> lstPila    = lstRaices.reversed.toList();
+    while (lstPila.isNotEmpty) {
+      final Map<String, dynamic> o = lstPila.removeLast();
+      if (!setPuestas.add(_toInt(o['cue_identi']))) continue;
+      lstOrden.add(o);
+      final List<Map<String, dynamic>> lstHijas = mapHijas[_toInt(o['cue_identi'])] ?? <Map<String, dynamic>>[];
+      for (final Map<String, dynamic> oHija in lstHijas.reversed) {
+        lstPila.add(oHija);
+      }
+    }
+    for (final Map<String, dynamic> o in lstCuentas) {
+      if (setPuestas.add(_toInt(o['cue_identi']))) lstOrden.add(o);
+    }
+    return lstOrden;
+  }
+
+  /// La subcuenta tal como la exige el dominio D_NUMERO_SUBCUENTA (y CHK_CUENTAS1): vacía en las cuentas raíz o 5 dígitos entre 00001 y 99999.
+  /// '1' se completa a '00001'; devuelve null cuando el valor no sirve ('00000', una letra o más de 5 dígitos).
+  String? _normalizarSubcuentaCuenta(dynamic s1) {
+    final String s2 = (s1 ?? '').toString().trim();
+    if (s2.isEmpty) return '';
+    if (!RegExp(r'^[0-9]{1,5}$').hasMatch(s2)) return null;
+    final int iSub = int.parse(s2);
+    if (iSub <= 0) return null;
+    return iSub.toString().padLeft(5, '0');
+  }
+
+  /// El booleano de CUENTAS (dominio D_BOOLEAN: CHAR(1) con 'T' o 'F') aceptando las formas en que lo puede traer el origen; null si no se reconoce.
+  String? _normalizarBooleanoCuenta(dynamic v) {
+    if (v is bool) return v ? 'T' : 'F';
+    final String s = (v ?? '').toString().trim().toUpperCase();
+    if (s == 'T' || s == 'S' || s == 'SI' || s == 'TRUE' || s == '1') return 'T';
+    if (s == 'F' || s == 'N' || s == 'NO' || s == 'FALSE' || s == '0') return 'F';
+    return null;
+  }
+
+  /// El estado de la fila (dominio D_ESTADO_FILA: 'A' activa o 'I' inactiva); en blanco queda activa, como el DEFAULT de CUENTAS. Null si no se reconoce.
+  String? _normalizarEstadoCuenta(dynamic v) {
+    final String s = (v ?? '').toString().trim().toUpperCase();
+    if (s.isEmpty) return 'A';
+    if (s == 'A' || s == 'I') return s;
+    return null;
+  }
+
+  /// Cómo se nombra una cuenta de origen en los mensajes de la copia: su número, su subcuenta y su nombre (nunca identificadores internos).
+  String _getEtiquetaCuentaCopiar(Map<String, dynamic> o) {
+    final String sNumero = (o['cue_numero'] ?? '').toString().trim();
+    final String sSub    = (o['cue_numsub'] ?? '').toString().trim();
+    final String sNombre = (o['cue_nombre'] ?? '').toString().trim();
+    final String sCuenta = sSub.isEmpty ? sNumero : '$sNumero/$sSub';
+    if (sCuenta.isEmpty) return '"$sNombre"';
+    if (sNombre.isEmpty) return 'N° $sCuenta';
+    return 'N° $sCuenta ("$sNombre")';
+  }
+
+  /// Traduce el error de la base que puede salir al copiar el Plan de Cuentas a un mensaje para el usuario (400). Devuelve null cuando el error es
+  /// inesperado y corresponde un 500. Se compara en minúscula porque Firebird mezcla mayúsculas y minúsculas en sus textos, y los nombres de los CHECK se
+  /// comprueban del más largo al más corto ('chk_cuentas' está dentro de chk_cuentas1 y chk_cuentas2).
+  String? _getMensajeErrorCopiaCuentas(String sError) {
+    final String s = sError.toLowerCase();
+    if (s.contains('d_numero_subcuenta') || s.contains('chk_cuentas1')) {
+      return 'Una cuenta de origen tiene una subcuenta inválida: la subcuenta va vacía o con 5 dígitos entre 00001 y 99999';
+    }
+    if (s.contains('chk_cuentas2'))  return 'Una cuenta de origen no tiene nombre';
+    if (s.contains('chk_cuentas'))   return 'Una cuenta de origen no tiene número de cuenta';
+    if (s.contains('d_nombre_040'))  return 'Una cuenta de origen tiene un nombre demasiado largo';
+    if (s.contains('d_boolean'))     return 'Una cuenta de origen tiene un valor de asentable inválido (debe ser Sí o No)';
+    if (s.contains('d_estado_fila')) return 'Una cuenta de origen tiene un estado inválido (debe ser Activa o Inactiva)';
+    if (s.contains('pk_cuentas'))    return 'No se pudo reservar el identificador de una cuenta nueva: el generador CUENTAS_CUE_IDENTI_GEN está atrasado respecto de CUENTAS.CUE_IDENTI';
+    if (s.contains('uq_cuentas') || s.contains('violation of primary or unique key') || s.contains('violation of unique') || s.contains('unique key')) {
+      return 'El destino ya tiene una cuenta con el mismo número y subcuenta';
+    }
+    if (s.contains('violates check constraint')) return 'Una cuenta de origen no cumple las reglas de la base (revisa el número de cuenta, la subcuenta y el nombre)';
+    if (s.contains('e_padre_no_existe'))  return 'La cuenta de nivel superior no existe en el destino';
+    if (s.contains('e_padre_asentable'))  return 'Solo las cuentas no asentables pueden tener cuentas de nivel superior';
+    if (s.contains('e_cuenta_con_hijas')) return 'Una cuenta tiene cuentas hijas en el destino';
+    return null;
+  }
+
+  /// POST /api/conta/cuentas/copiar. Body: { ejercicioOrigen, sucursalOrigen, ejercicioDestino, sucursalDestino } (años de 4 dígitos e identificadores de sucursal).
+  /// Copia el Plan de Cuentas del ejercicio y la sucursal de origen al ejercicio y la sucursal de destino con su árbol (principal y alternativo), sus nombres, su estado y su
+  /// condición de asentable. El destino tiene que estar vacío (no se pisa un Plan que ya tenga cuentas) y el origen tiene que tener cuentas. Los identificadores nuevos se
+  /// reservan en el generador CUENTAS_CUE_IDENTI_GEN (el mismo del trigger BI_CUENTAS_CUE_IDENTI) y las filas se insertan de arriba hacia abajo (por nivel) para que el padre
+  /// exista antes que sus hijas; el árbol alternativo (CUE_IDEALS) se enlaza después con un UPDATE, porque el padre alternativo puede estar en otro nivel del árbol
+  /// principal. Todo va en un solo script con SET BAIL ON: si una fila falla no queda ninguna. Devuelve { cantidad } con las cuentas copiadas.
+  /// Cada fila de origen se valida y normaliza antes de armar el script (número con la regla de BIU_CUENTAS_NORMALIZA, subcuenta de 5 dígitos o vacía,
+  /// asentable T/F y estado A/I): un dato que no entra en el modelo responde 400 nombrando la cuenta en lugar de un 500 de la base (ver
+  /// _getMensajeErrorCopiaCuentas para los errores que igual salen del servidor).
+  Future<Response> _copiarCuentas(Request req) async {
+
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final int iEjercicioOrigen  = _toInt(oBody['ejercicioOrigen']);
+    final int iSucursalOrigen   = _toInt(oBody['sucursalOrigen']);
+    final int iEjercicioDestino = _toInt(oBody['ejercicioDestino']);
+    final int iSucursalDestino  = _toInt(oBody['sucursalDestino']);
+
+    if (iEjercicioOrigen  < 2020 || iEjercicioOrigen  > DateTime.now().year) return _error(400, 'Ejercicio de origen inválido');
+    if (iEjercicioDestino < 2020 || iEjercicioDestino > DateTime.now().year) return _error(400, 'Ejercicio de destino inválido');
+    if (iSucursalOrigen  <= 0) return _error(400, 'Sucursal de origen es obligatoria');
+    if (iSucursalDestino <= 0) return _error(400, 'Sucursal de destino es obligatoria');
+    if (iEjercicioOrigen == iEjercicioDestino && iSucursalOrigen == iSucursalDestino) {
+      return _error(400, 'El origen y el destino son el mismo ejercicio y la misma sucursal');
+    }
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      // Las dos sucursales tienen que existir.
+      for (final int iSucursal in <int>[iSucursalOrigen, iSucursalDestino]) {
+        final List<Map<String, dynamic>> lstSuc = await oDb.query(
+          'SELECT 1 FROM SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} AND SUC_IDENTI = $iSucursal',
+        );
+        if (lstSuc.isEmpty) return _error(400, 'Sucursal no existe');
+      }
+
+      // El destino tiene que estar vacío: la copia no pisa cuentas que ya existan.
+      final List<Map<String, dynamic>> lstDestino = await oDb.query(
+        'SELECT FIRST 1 CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicioDestino AND CUE_IDESUC = $iSucursalDestino',
+      );
+      if (lstDestino.isNotEmpty) {
+        return _error(400, 'El Plan de Cuentas del ejercicio y la sucursal de destino ya tiene cuentas: la copia se hace sobre un destino vacío');
+      }
+
+      // Las cuentas de origen, de arriba hacia abajo (el padre antes que sus hijas).
+      final List<Map<String, dynamic>> lstOrigen = await oDb.query(
+        'SELECT CUE_IDENTI, CUE_NUMERO, CUE_NUMSUB, CUE_NOMBRE, CUE_IDESUP, CUE_NIVELX, CUE_ASENTA, CUE_ALTNUM, CUE_ALTSUB, CUE_ALTNOM, CUE_IDEALS, CUE_ALTNIV, '
+        'CUE_ALTASE, CUE_ESTADO FROM CUENTAS '
+        'WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicioOrigen AND CUE_IDESUC = $iSucursalOrigen '
+        'ORDER BY CUE_NIVELX, CUE_NUMERO, CUE_NUMSUB',
+      );
+      if (lstOrigen.isEmpty) return _error(400, 'No hay cuentas para copiar en el ejercicio y la sucursal de origen');
+      // Las filas se insertan de arriba hacia abajo (la raíz primero y cada hija cuando su padre ya existe): el trigger BIU_CUENTAS_VALIDA_PADRE rechaza una cuenta cuyo padre
+      // todavía no está en la tabla, así que el orden lo da el árbol de CUE_IDESUP y no el ORDER BY de la consulta.
+      final List<Map<String, dynamic>> lstOrden = _ordenarCuentasPadresAntesQueHijas(lstOrigen);
+      // Identificadores nuevos: se reserva un bloque del generador de CUENTAS (el mismo que usa el trigger BI_CUENTAS_CUE_IDENTI), así el árbol se arma en memoria y la copia
+      // es un solo script atómico. El generador tiene que estar por encima del mayor CUE_IDENTI de la base: en los tenants viejos puede haber quedado atrasado y
+      // entonces los identificadores nuevos chocarían con filas que ya existen (PK_CUENTAS), así que si está atrasado se adelanta antes de reservar el bloque.
+      final List<Map<String, dynamic>> lstMaxId = await oDb.query('SELECT MAX(CUE_IDENTI) AS MAXIMO FROM CUENTAS');
+      final int iMaxId = _toInt(lstMaxId.isNotEmpty ? lstMaxId.first['maximo'] : 0);
+      final List<Map<String, dynamic>> lstGenId = await oDb.query('SELECT GEN_ID(CUENTAS_CUE_IDENTI_GEN, 0) AS VALOR FROM RDB\$DATABASE');
+      final int iGenId = _toInt(lstGenId.isNotEmpty ? lstGenId.first['valor'] : 0);
+      if (iMaxId > iGenId) await oDb.execute('SET GENERATOR CUENTAS_CUE_IDENTI_GEN TO $iMaxId');
+      final int iCantidad = lstOrden.length;
+      final List<Map<String, dynamic>> lstGenerador = await oDb.query('SELECT GEN_ID(CUENTAS_CUE_IDENTI_GEN, $iCantidad) AS ID_GENERADOR FROM RDB\$DATABASE');
+      final int iUltimoId = _toInt(lstGenerador.first['id_generador']);
+      final int iPrimerId = iUltimoId - iCantidad + 1;
+      final Map<int, int> mapIdNuevo = <int, int>{};
+      for (int i = 0; i < iCantidad; i++) {
+        mapIdNuevo[_toInt(lstOrden[i]['cue_identi'])] = iPrimerId + i;
+      }
+
+      final StringBuffer oScript    = StringBuffer('SET BAIL ON;\n');
+      final StringBuffer oScriptAlt = StringBuffer();
+      for (final Map<String, dynamic> o in lstOrden) {
+        final int    iId       = mapIdNuevo[_toInt(o['cue_identi'])]!;
+        final int?   iPadre    = mapIdNuevo[_toInt(o['cue_idesup'])];
+        final int?   iPadreAlt = mapIdNuevo[_toInt(o['cue_ideals'])];
+        // Los valores se normalizan con las mismas reglas que los dominios y los triggers de CUENTAS (BIU_CUENTAS_NORMALIZA, D_BOOLEAN, D_ESTADO_FILA,
+        // D_NUMERO_SUBCUENTA) y, si alguno no sirve, se responde 400 nombrando la cuenta, en lugar de dejar que el INSERT falle con un 500 de la base.
+        // CUE_NUMERO, CUE_NUMSUB y CUE_NOMBRE son NOT NULL y no tienen valor por defecto: el parser de isql devuelve null cuando el texto viene en blanco
+        // (las cuentas raíz tienen la subcuenta en blanco), así que se escriben como texto vacío y nunca como NULL.
+        final String  sEtiqueta = _getEtiquetaCuentaCopiar(o);
+        final String  sNumero   = _normalizarNumeroCuenta((o['cue_numero'] ?? '').toString());
+        final String  sNombre   = (o['cue_nombre'] ?? '').toString().trim();
+        final String? sNumSub   = _normalizarSubcuentaCuenta(o['cue_numsub']);
+        final String? sAsenta   = o['cue_asenta'] == null ? 'F' : _normalizarBooleanoCuenta(o['cue_asenta']);
+        final String? sEstado   = _normalizarEstadoCuenta(o['cue_estado']);
+        final String? sAltSub   = o['cue_altsub'] == null ? null : _normalizarSubcuentaCuenta(o['cue_altsub']);
+        final String? sAltAse   = o['cue_altase'] == null ? null : _normalizarBooleanoCuenta(o['cue_altase']);
+        if (sNumero.isEmpty) return _error(400, 'La cuenta $sEtiqueta no tiene número de cuenta: no se puede copiar');
+        if (sNombre.isEmpty) return _error(400, 'La cuenta $sEtiqueta no tiene nombre: no se puede copiar');
+        if (sNumSub == null) return _error(400, 'La cuenta $sEtiqueta tiene una subcuenta inválida: la subcuenta va vacía o con 5 dígitos entre 00001 y 99999');
+        if (o['cue_altsub'] != null && sAltSub == null) {
+          return _error(400, 'La cuenta $sEtiqueta tiene una subcuenta alternativa inválida: la subcuenta va vacía o con 5 dígitos entre 00001 y 99999');
+        }
+        if (sAsenta == null) return _error(400, 'La cuenta $sEtiqueta tiene un valor de asentable inválido (debe ser Sí o No)');
+        if (o['cue_altase'] != null && sAltAse == null) {
+          return _error(400, 'La cuenta $sEtiqueta tiene un valor de asentable alternativo inválido (debe ser Sí o No)');
+        }
+        if (sEstado == null) return _error(400, 'La cuenta $sEtiqueta tiene un estado inválido (debe ser Activa o Inactiva)');
+        oScript.write(
+          'INSERT INTO CUENTAS (CUE_SERVID, CUE_IDENTI, CUE_ANOEJE, CUE_IDESUC, CUE_NUMERO, CUE_NUMSUB, CUE_NOMBRE, CUE_IDESUP, CUE_NIVELX, CUE_ASENTA, '
+          'CUE_ALTNUM, CUE_ALTSUB, CUE_ALTNOM, CUE_IDEALS, CUE_ALTNIV, CUE_ALTASE, CUE_ESTADO) VALUES ('
+          '${Config.servidorNro}, $iId, $iEjercicioDestino, $iSucursalDestino, ${FirebirdService.escape(sNumero)}, '
+          '${FirebirdService.escape(sNumSub)}, ${FirebirdService.escape(sNombre)}, ${iPadre == null ? 'NULL' : '$iPadre'}, '
+          '${_toInt(o['cue_nivelx'])}, ${FirebirdService.escape(sAsenta)}, '
+          '${FirebirdService.escape(o['cue_altnum'])}, ${sAltSub == null ? 'NULL' : FirebirdService.escape(sAltSub)}, ${FirebirdService.escape(o['cue_altnom'])}, NULL, '
+          '${o['cue_altniv'] == null ? 'NULL' : '${_toInt(o['cue_altniv'])}'}, ${sAltAse == null ? 'NULL' : FirebirdService.escape(sAltAse)}, '
+          '${FirebirdService.escape(sEstado)});\n',
+        );
+        // Árbol alternativo: el padre alternativo puede estar en otro nivel del árbol principal, así que su identificador nuevo se enlaza después de insertar todas las filas.
+        // La fila se busca por su CUE_IDENTI nuevo (no por número y subcuenta: la subcuenta puede venir en blanco y la comparación con CHAR(5) no es confiable).
+        if (iPadreAlt != null) {
+          oScriptAlt.write(
+            'UPDATE CUENTAS SET CUE_IDEALS = $iPadreAlt WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicioDestino '
+            'AND CUE_IDESUC = $iSucursalDestino AND CUE_IDENTI = $iId;\n',
+          );
+        }
+      }
+      oScript.write(oScriptAlt);
+      await oDb.execute(oScript.toString());
+      return _json(<String, dynamic>{'cantidad': iCantidad});
+    } on FirebirdException catch (oError) {
+      final String? sMensaje = _getMensajeErrorCopiaCuentas(oError.message);
+      if (sMensaje != null) return _error(400, sMensaje);
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
   // ── CUENTAS ASIGNADAS (cuentas para los procesos automáticos: compras, ventas, cierre) ──
 
-  /// Las 16 cuentas asignables: [clave JSON, columna ID de CUENTAS_ASIG, columna etiqueta de V_CONTA_ABM_CUENTAS_ASIG].
-  /// El orden es el de los parámetros del SP_CONTA_GRABAR_CUENTAS_ASIG.
+  /// Las 33 cuentas asignables: [clave JSON, columna ID de CUENTAS_ASIG, columna etiqueta de V_CONTA_ABM_CUENTAS_ASIG].
+  /// El orden es el de los parámetros del SP_CONTA_GRABAR_CUENTAS_ASIG (y el de la pantalla Cuentas Asignadas: 7 pestañas).
   static const List<List<String>> _listCuentasAsig = <List<String>>[
     <String>['caja',                  'CUA_IDECAJ', 'CUA_NSNCAJ'],
     <String>['ivaCredito10',          'CUA_IDEIC1', 'CUA_NSNIC1'],
@@ -1220,9 +1472,30 @@ class ContaRoutes {
     <String>['haberCompraContado',    'CUA_IDEHCO', 'CUA_NSNHCO'],
     <String>['haberCompraCredito',    'CUA_IDEHCR', 'CUA_NSNHCR'],
     <String>['resultadosEjercicio',   'CUA_IDEREJ', 'CUA_NSNREJ'],
+    // ── Retenciones a Clientes ──
+    <String>['retencionIvaCreditoFiscal',          'CUA_IDERIC', 'CUA_NSNRIC'],
+    <String>['retencionRenta',                     'CUA_IDERRE', 'CUA_NSNRRE'],
+    <String>['retencionLey3439',                   'CUA_IDELEY', 'CUA_NSNLEY'],
+    <String>['haberRetencionClienteContado',       'CUA_IDEHFC', 'CUA_NSNHFC'],
+    <String>['haberRetencionClienteCredito',       'CUA_IDEHFR', 'CUA_NSNHFR'],
+    // ── Retenciones a Proveedores ──
+    <String>['debeRetencionProveedorContado',      'CUA_IDEDPC', 'CUA_NSNDPC'],
+    <String>['debeRetencionProveedorCredito',      'CUA_IDEDPR', 'CUA_NSNDPR'],
+    <String>['retencionProveedorIvaCreditoFiscal', 'CUA_IDEPIC', 'CUA_NSNPIC'],
+    <String>['retencionProveedorImpuestos',        'CUA_IDEPRI', 'CUA_NSNPRI'],
+    <String>['retencionRentaProveedorContado',     'CUA_IDERRC', 'CUA_NSNRRC'],
+    <String>['retencionRentaProveedorCredito',     'CUA_IDERRR', 'CUA_NSNRRR'],
+    <String>['haberRetencionRentaProveedor',       'CUA_IDEHRR', 'CUA_NSNHRR'],
+    <String>['haberArticulo10Ley125',              'CUA_IDEA10', 'CUA_NSNA10'],
+    // ── Cobranzas ──
+    <String>['debeCobranza',                       'CUA_IDECOD', 'CUA_NSNCOD'],
+    <String>['haberCobranza',                      'CUA_IDECOH', 'CUA_NSNCOH'],
+    // ── Pagos ──
+    <String>['debePago',                           'CUA_IDEPAD', 'CUA_NSNPAD'],
+    <String>['haberPago',                          'CUA_IDEPAH', 'CUA_NSNPAH'],
   ];
 
-  /// GET /api/conta/cuentas-asignadas. Lista los registros de CUENTAS_ASIG del tenant. Cada una de las 16 cuentas viaja como id (0 = sin asignar) y '<clave>Etiqueta' con el texto de la vista ('' si está sin asignar).
+  /// GET /api/conta/cuentas-asignadas. Lista los registros de CUENTAS_ASIG del tenant. Cada una de las 33 cuentas viaja como id (0 = sin asignar) y '<clave>Etiqueta' con el texto de la vista ('' si está sin asignar).
   Future<Response> _listarCuentasAsignadas(Request req) async {
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
@@ -1237,13 +1510,13 @@ class ContaRoutes {
     }
   }
 
-  /// Mapea la fila de V_CONTA_ABM_CUENTAS_ASIG al JSON. Las 16 cuentas van como int (0 = sin asignar) + '<clave>Etiqueta'.
+  /// Mapea la fila de V_CONTA_ABM_CUENTAS_ASIG al JSON. Las 33 cuentas van como int (0 = sin asignar) + '<clave>Etiqueta'.
   Map<String, dynamic> _cuentaAsignadaDesdeFila(Map<String, dynamic> o) {
     final Map<String, dynamic> oJson = <String, dynamic>{
-      'servidor'         : o['cua_servid'],
-      'identificador'    : o['cua_identi'],
-      'ejercicio'        : o['cua_anoeje'],
-      'sucursal'         : o['cua_idesuc'],
+      'servidor'         : _toInt(o['cua_servid']),
+      'identificador'    : _toInt(o['cua_identi']),
+      'ejercicio'        : _toInt(o['cua_anoeje']),
+      'sucursal'         : _toInt(o['cua_idesuc']),
       'sucursalCodigo'   : (o['cua_codsuc'] ?? '').toString().trim(),
       'sucursalNombre'   : (o['cua_nomsuc'] ?? '').toString(),
       'sucursalEtiqueta' : (o['cua_cnsucu'] ?? '').toString(),
@@ -1256,7 +1529,7 @@ class ContaRoutes {
     return oJson;
   }
 
-  /// POST /api/conta/cuentas-asignadas. Body: { identificador, ejercicio, sucursal, caja, ivaCredito10, ..., resultadosEjercicio } (las 16 cuentas como int; 0 = sin asignar).
+  /// POST /api/conta/cuentas-asignadas. Body: { identificador, ejercicio, sucursal, caja, ivaCredito10, ..., haberPago } (las 33 cuentas como int; 0 = sin asignar).
   /// Validaciones: ejercicio 2020..año actual; sucursal existente; al menos una cuenta asignada; cada cuenta asignada debe existir en el Plan asentable del mismo servidor + ejercicio + sucursal;
   /// no puede haber dos registros con el mismo ejercicio y sucursal (UQ_CUENTAS_ASIG). Ejecuta SP_CONTA_GRABAR_CUENTAS_ASIG y, si fue INSERT, devuelve { identificador } del registro nuevo.
   Future<Response> _grabarCuentaAsignada(Request req) async {
@@ -1273,7 +1546,7 @@ class ContaRoutes {
     if (iEjercicio < 2020 || iEjercicio > DateTime.now().year) return _error(400, 'Ejercicio inválido');
     if (iSucursal <= 0) return _error(400, 'Sucursal es obligatoria');
 
-    // Las 16 cuentas en el orden del SP; 0 = sin asignar.
+    // Las 33 cuentas en el orden del SP; 0 = sin asignar.
     final List<int> listIds = <int>[];
     for (final List<String> c in _listCuentasAsig) {
       final int iId = _toInt(oBody[c[0]]);
@@ -1350,6 +1623,115 @@ class ContaRoutes {
     }
   }
 
+  /// POST /api/conta/cuentas-asignadas/copiar. Body: { ejercicioOrigen, sucursalOrigen, ejercicioDestino, sucursalDestino } (años de 4 dígitos e identificadores de
+  /// sucursal). Copia las 33 cuentas asignadas del ejercicio y la sucursal de origen al ejercicio y la sucursal de destino: cada cuenta se traduce a la del MISMO número y
+  /// subcuenta del Plan de Cuentas del destino (las Cuentas Asignadas guardan el identificador de CUENTAS y ese identificador es distinto en cada ejercicio y sucursal). El
+  /// registro de destino no puede existir, el Plan del destino tiene que existir (se copia antes desde Plan de Cuentas) y cada cuenta traducida tiene que ser asentable en él.
+  /// Graba con SP_CONTA_GRABAR_CUENTAS_ASIG (identificador 0: lo asigna el trigger) y devuelve { identificador } del registro nuevo.
+  Future<Response> _copiarCuentasAsignadas(Request req) async {
+
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final int iEjercicioOrigen  = _toInt(oBody['ejercicioOrigen']);
+    final int iSucursalOrigen   = _toInt(oBody['sucursalOrigen']);
+    final int iEjercicioDestino = _toInt(oBody['ejercicioDestino']);
+    final int iSucursalDestino  = _toInt(oBody['sucursalDestino']);
+
+    if (iEjercicioOrigen  < 2020 || iEjercicioOrigen  > DateTime.now().year) return _error(400, 'Ejercicio de origen inválido');
+    if (iEjercicioDestino < 2020 || iEjercicioDestino > DateTime.now().year) return _error(400, 'Ejercicio de destino inválido');
+    if (iSucursalOrigen  <= 0) return _error(400, 'Sucursal de origen es obligatoria');
+    if (iSucursalDestino <= 0) return _error(400, 'Sucursal de destino es obligatoria');
+    if (iEjercicioOrigen == iEjercicioDestino && iSucursalOrigen == iSucursalDestino) {
+      return _error(400, 'El origen y el destino son el mismo ejercicio y la misma sucursal');
+    }
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      // Las dos sucursales tienen que existir.
+      for (final int iSucursal in <int>[iSucursalOrigen, iSucursalDestino]) {
+        final List<Map<String, dynamic>> lstSuc = await oDb.query(
+          'SELECT 1 FROM SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} AND SUC_IDENTI = $iSucursal',
+        );
+        if (lstSuc.isEmpty) return _error(400, 'Sucursal no existe');
+      }
+
+      // El registro de las Cuentas Asignadas del origen (las 33 cuentas, en el orden del SP).
+      final String sColumnasCuentas = _listCuentasAsig.map((List<String> c) => c[1]).join(', ');
+      final List<Map<String, dynamic>> lstOrigen = await oDb.query(
+        'SELECT CUA_IDENTI, $sColumnasCuentas FROM CUENTAS_ASIG '
+        'WHERE CUA_SERVID = ${Config.servidorNro} AND CUA_ANOEJE = $iEjercicioOrigen AND CUA_IDESUC = $iSucursalOrigen',
+      );
+      if (lstOrigen.isEmpty) return _error(400, 'No hay Cuentas Asignadas para el ejercicio y la sucursal de origen');
+
+      // El registro de destino no puede existir (UQ_CUENTAS_ASIG: uno por ejercicio y sucursal).
+      final List<Map<String, dynamic>> lstDestino = await oDb.query(
+        'SELECT FIRST 1 CUA_IDENTI FROM CUENTAS_ASIG WHERE CUA_SERVID = ${Config.servidorNro} AND CUA_ANOEJE = $iEjercicioDestino AND CUA_IDESUC = $iSucursalDestino',
+      );
+      if (lstDestino.isNotEmpty) return _error(400, 'Ya existe un registro de Cuentas Asignadas para el ejercicio y la sucursal de destino');
+
+      // El Plan del destino tiene que existir: las cuentas asignadas se traducen por número y subcuenta.
+      final List<Map<String, dynamic>> lstPlanDestino = await oDb.query(
+        'SELECT FIRST 1 CUE_IDENTI FROM CUENTAS WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicioDestino AND CUE_IDESUC = $iSucursalDestino',
+      );
+      if (lstPlanDestino.isEmpty) {
+        return _error(400, 'El Plan de Cuentas del ejercicio y la sucursal de destino está vacío: cópialo primero desde el Plan de Cuentas');
+      }
+      // Traducción de cada cuenta de origen a la del destino: mismo número de cuenta y de subcuenta, y asentable en el destino.
+      final List<Map<String, dynamic>> lstMapa = await oDb.query(
+        'SELECT O.CUE_IDENTI AS ID_ORIGEN, O.CUE_NUMERO AS NUM_CUENTA, O.CUE_NUMSUB AS NUM_SUBCU, D.CUE_IDENTI AS ID_DESTINO, D.CUE_ASENTA AS ASENTA_DESTINO '
+        'FROM CUENTAS O LEFT JOIN CUENTAS D ON D.CUE_SERVID = O.CUE_SERVID AND D.CUE_ANOEJE = $iEjercicioDestino AND D.CUE_IDESUC = $iSucursalDestino '
+        'AND D.CUE_NUMERO = O.CUE_NUMERO AND D.CUE_NUMSUB = O.CUE_NUMSUB '
+        'WHERE O.CUE_SERVID = ${Config.servidorNro} AND O.CUE_ANOEJE = $iEjercicioOrigen AND O.CUE_IDESUC = $iSucursalOrigen',
+      );
+      final Map<int, int>    mapIdDestino = <int, int>{};
+      final Map<int, String> mapNumero    = <int, String>{};
+      for (final Map<String, dynamic> o in lstMapa) {
+        final int iIdOrigen = _toInt(o['id_origen']);
+        mapNumero[iIdOrigen] = '${(o['num_cuenta'] ?? '').toString().trim()}${(o['num_subcu'] ?? '').toString().trim().isEmpty ? '' : ' ${(o['num_subcu'] ?? '').toString().trim()}'}';
+        final int iIdDestino = _toInt(o['id_destino']);
+        if (iIdDestino > 0 && (o['asenta_destino'] ?? '').toString() == 'T') mapIdDestino[iIdOrigen] = iIdDestino;
+      }
+
+      // Las 33 cuentas traducidas, en el orden de los parámetros del SP (0 = sin asignar).
+      final List<int>    listIds       = <int>[];
+      final List<String> listFaltantes = <String>[];
+      for (final List<String> c in _listCuentasAsig) {
+        final int iIdOrigen = _toInt(lstOrigen.first[c[1].toLowerCase()]);
+        if (iIdOrigen <= 0) {
+          listIds.add(0);
+          continue;
+        }
+        final int iIdDestino = mapIdDestino[iIdOrigen] ?? 0;
+        if (iIdDestino <= 0) listFaltantes.add('${c[0]} (${mapNumero[iIdOrigen] ?? iIdOrigen})');
+        listIds.add(iIdDestino);
+      }
+      if (listFaltantes.isNotEmpty) {
+        return _error(400, 'Estas cuentas asignadas no existen o no son asentables en el Plan de Cuentas del ejercicio y la sucursal de destino: ${listFaltantes.join(', ')}');
+      }
+      if (listIds.every((int iId) => iId == 0)) return _error(400, 'Las Cuentas Asignadas del origen no tienen ninguna cuenta asignada');
+
+      await oDb.execute(
+        'EXECUTE PROCEDURE SP_CONTA_GRABAR_CUENTAS_ASIG('
+          '${Config.servidorNro}, 0, $iEjercicioDestino, $iSucursalDestino, '
+          '${listIds.join(', ')})',
+      );
+
+      final List<Map<String, dynamic>> lstNuevo = await oDb.query(
+        'SELECT CUA_IDENTI FROM CUENTAS_ASIG WHERE CUA_SERVID = ${Config.servidorNro} AND CUA_ANOEJE = $iEjercicioDestino AND CUA_IDESUC = $iSucursalDestino',
+      );
+      final int iNuevoId = lstNuevo.isEmpty ? 0 : _toInt(lstNuevo.first['cua_identi']);
+      return _json(<String, dynamic>{'identificador': iNuevoId});
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('UQ_CUENTAS_ASIG') || sMsg.contains('violation of UNIQUE') || sMsg.contains('unique key')) {
+        return _error(400, 'Ya existe un registro de Cuentas Asignadas para el ejercicio y la sucursal de destino');
+      }
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
   // ── ASIENTOS (Cabecera + Detalle) ─────────────────────────────────────
 
   /// GET /api/conta/asientos. Lista los asientos del tenant (V_CONTA_ABM_ASIENTOS) y, en la clave 'detalles' de cada uno, sus filas de V_CONTA_ASIENTOSDET ordenadas por ASI_IDENTI.
@@ -1357,15 +1739,23 @@ class ContaRoutes {
   Future<Response> _listarAsientos(Request req) async {
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
-      // 'asc_bloqueado' = 1 si el asiento es el de una compra (COMPRASCAB.CMC_IDEASC = ASIENTOSCAB.ASC_IDENTI) o el de una venta (VENTASCAB.VTC_IDEASC = ASIENTOSCAB.ASC_IDENTI):
-      // no se modifica ni se borra desde Asientos, se cambia la compra o la venta.
+      // 'asc_bloqueado' = 1 si el asiento es el de una compra (COMPRASCAB.CMC_IDEASC = ASIENTOSCAB.ASC_IDENTI), el de una venta (VENTASCAB.VTC_IDEASC =
+      // ASIENTOSCAB.ASC_IDENTI), el de una retención a clientes (RETCLICAB.RCC_IDEASC = ASIENTOSCAB.ASC_IDENTI), el de una retención a proveedores
+      // (RETPROCAB.RPC_IDEASC = ASIENTOSCAB.ASC_IDENTI) o el de una cobranza (COBRANZASCAB.CBC_IDEASC = ASIENTOSCAB.ASC_IDENTI): no se modifica ni se borra desde
+      // Asientos, se cambia la compra, la venta, la retención o la cobranza.
       final List<Map<String, dynamic>> lstCab = await oDb.query(
         'SELECT ASC_SERVID, ASC_IDENTI, ASC_ANOEJE, ASC_IDESUC, ASC_CODSUC, ASC_NOMSUC, ASC_CNSUCU, ASC_FECHAX, ASC_NUMERO, '
         'CAST(ASC_COMENT AS VARCHAR(500)) AS ASC_COMENT, '
         'CASE WHEN EXISTS (SELECT 1 FROM COMPRASCAB C WHERE C.CMC_SERVID = V_CONTA_ABM_ASIENTOS.ASC_SERVID '
         'AND C.CMC_IDEASC = V_CONTA_ABM_ASIENTOS.ASC_IDENTI) '
         'OR EXISTS (SELECT 1 FROM VENTASCAB V WHERE V.VTC_SERVID = V_CONTA_ABM_ASIENTOS.ASC_SERVID '
-        'AND V.VTC_IDEASC = V_CONTA_ABM_ASIENTOS.ASC_IDENTI) THEN 1 ELSE 0 END AS ASC_BLOQUEADO '
+        'AND V.VTC_IDEASC = V_CONTA_ABM_ASIENTOS.ASC_IDENTI) '
+        'OR EXISTS (SELECT 1 FROM RETCLICAB R WHERE R.RCC_SERVID = V_CONTA_ABM_ASIENTOS.ASC_SERVID '
+        'AND R.RCC_IDEASC = V_CONTA_ABM_ASIENTOS.ASC_IDENTI) '
+        'OR EXISTS (SELECT 1 FROM RETPROCAB RP WHERE RP.RPC_SERVID = V_CONTA_ABM_ASIENTOS.ASC_SERVID '
+        'AND RP.RPC_IDEASC = V_CONTA_ABM_ASIENTOS.ASC_IDENTI) '
+        'OR EXISTS (SELECT 1 FROM COBRANZASCAB CB WHERE CB.CBC_SERVID = V_CONTA_ABM_ASIENTOS.ASC_SERVID '
+        'AND CB.CBC_IDEASC = V_CONTA_ABM_ASIENTOS.ASC_IDENTI) THEN 1 ELSE 0 END AS ASC_BLOQUEADO '
         'FROM V_CONTA_ABM_ASIENTOS WHERE ASC_SERVID = ${Config.servidorNro} ORDER BY ASC_ANOEJE DESC, ASC_CODSUC, ASC_NUMERO',
       );
       final List<Map<String, dynamic>> lstDet = await oDb.query(
@@ -1498,8 +1888,9 @@ class ContaRoutes {
       if (!setCuentas.every(setCuentasPlan.contains)) return _error(400, 'Algunas cuentas no pertenecen al Plan asentable de este ejercicio y sucursal');
 
       // Al modificar: el asiento debe existir y se conserva su número (el número lo asigna el trigger solo al crear).
-      // Un asiento que pertenece a una compra (COMPRASCAB.CMC_IDEASC = ASC_IDENTI) o a una venta (VENTASCAB.VTC_IDEASC = ASC_IDENTI) no se modifica desde Asientos: se
-      // cambia la compra o la venta, que al grabar rehace su asiento.
+      // Un asiento que pertenece a una compra (COMPRASCAB.CMC_IDEASC = ASC_IDENTI), a una venta (VENTASCAB.VTC_IDEASC = ASC_IDENTI), a una retención a clientes
+      // (RETCLICAB.RCC_IDEASC = ASC_IDENTI), a una retención a proveedores (RETPROCAB.RPC_IDEASC = ASC_IDENTI) o a una cobranza (COBRANZASCAB.CBC_IDEASC = ASC_IDENTI) no
+      // se modifica desde Asientos: se cambia la compra, la venta, la retención o la cobranza, que al grabar rehace su asiento.
       int iNumero = 0;
       if (iIdentificador > 0) {
         final List<Map<String, dynamic>> lstCompra = await oDb.query(
@@ -1510,6 +1901,18 @@ class ContaRoutes {
           'SELECT 1 FROM VENTASCAB WHERE VTC_SERVID = ${Config.servidorNro} AND VTC_IDEASC = $iIdentificador',
         );
         if (lstVenta.isNotEmpty) return _error(400, 'El asiento pertenece a una venta y no se puede modificar');
+        final List<Map<String, dynamic>> lstRetencion = await oDb.query(
+          'SELECT 1 FROM RETCLICAB WHERE RCC_SERVID = ${Config.servidorNro} AND RCC_IDEASC = $iIdentificador',
+        );
+        if (lstRetencion.isNotEmpty) return _error(400, 'El asiento pertenece a una retención a clientes y no se puede modificar');
+        final List<Map<String, dynamic>> lstRetencionProveedor = await oDb.query(
+          'SELECT 1 FROM RETPROCAB WHERE RPC_SERVID = ${Config.servidorNro} AND RPC_IDEASC = $iIdentificador',
+        );
+        if (lstRetencionProveedor.isNotEmpty) return _error(400, 'El asiento pertenece a una retención a proveedores y no se puede modificar');
+        final List<Map<String, dynamic>> lstCobranza = await oDb.query(
+          'SELECT 1 FROM COBRANZASCAB WHERE CBC_SERVID = ${Config.servidorNro} AND CBC_IDEASC = $iIdentificador',
+        );
+        if (lstCobranza.isNotEmpty) return _error(400, 'El asiento pertenece a una cobranza y no se puede modificar');
         final List<Map<String, dynamic>> lstCab = await oDb.query(
           'SELECT ASC_NUMERO FROM ASIENTOSCAB WHERE ASC_SERVID = ${Config.servidorNro} AND ASC_IDENTI = $iIdentificador',
         );
@@ -1558,8 +1961,9 @@ class ContaRoutes {
   }
 
   /// DELETE /api/conta/asientos/<servid>/<identi>. Borra primero los detalles (ASIENTOSDET) y luego la cabecera (ASIENTOSCAB) en un solo script con SET BAIL ON.
-  /// El asiento de una compra (COMPRASCAB.CMC_IDEASC = ASC_IDENTI) o de una venta (VENTASCAB.VTC_IDEASC = ASC_IDENTI) no se borra desde Asientos: se borra la compra o la
-  /// venta, que se lleva su asiento.
+  /// El asiento de una compra (COMPRASCAB.CMC_IDEASC = ASC_IDENTI), de una venta (VENTASCAB.VTC_IDEASC = ASC_IDENTI), de una retención a clientes
+  /// (RETCLICAB.RCC_IDEASC = ASC_IDENTI), de una retención a proveedores (RETPROCAB.RPC_IDEASC = ASC_IDENTI) o de una cobranza (COBRANZASCAB.CBC_IDEASC = ASC_IDENTI) no se
+  /// borra desde Asientos: se borra la compra, la venta, la retención o la cobranza, que se lleva su asiento.
   Future<Response> _borrarAsiento(Request req, String servid, String identi) async {
     final int iServidor = int.tryParse(servid) ?? 0;
     final int iIdenti   = int.tryParse(identi) ?? 0;
@@ -1576,6 +1980,18 @@ class ContaRoutes {
         'SELECT 1 FROM VENTASCAB WHERE VTC_SERVID = $iServidor AND VTC_IDEASC = $iIdenti',
       );
       if (lstVenta.isNotEmpty) return _error(400, 'El asiento pertenece a una venta y no se puede eliminar');
+      final List<Map<String, dynamic>> lstRetencion = await oDb.query(
+        'SELECT 1 FROM RETCLICAB WHERE RCC_SERVID = $iServidor AND RCC_IDEASC = $iIdenti',
+      );
+      if (lstRetencion.isNotEmpty) return _error(400, 'El asiento pertenece a una retención a clientes y no se puede eliminar');
+      final List<Map<String, dynamic>> lstRetencionProveedor = await oDb.query(
+        'SELECT 1 FROM RETPROCAB WHERE RPC_SERVID = $iServidor AND RPC_IDEASC = $iIdenti',
+      );
+      if (lstRetencionProveedor.isNotEmpty) return _error(400, 'El asiento pertenece a una retención a proveedores y no se puede eliminar');
+      final List<Map<String, dynamic>> lstCobranza = await oDb.query(
+        'SELECT 1 FROM COBRANZASCAB WHERE CBC_SERVID = $iServidor AND CBC_IDEASC = $iIdenti',
+      );
+      if (lstCobranza.isNotEmpty) return _error(400, 'El asiento pertenece a una cobranza y no se puede eliminar');
       await oDb.execute(
         'SET BAIL ON;\n'
         'DELETE FROM ASIENTOSDET WHERE ASI_SERVID = $iServidor AND ASI_IDECAB = $iIdenti;\n'
@@ -1677,7 +2093,7 @@ class ContaRoutes {
   /// GET /api/conta/compras. Lista las compras del tenant (V_CONTA_ABM_COMPRAS) con la sucursal, el proveedor, el timbrado y el documento de compra resueltos con LEFT JOIN (el
   /// registro se muestra aunque falte alguna referencia) y las filas de COMPRASDET en la clave 'detalles' (con el número, la subcuenta y el nombre de la cuenta).
   /// 'total' (Grupo 1) se calcula: exentas + gravadas 10% + IVA 10% + gravadas 5% + IVA 5%. Los seis importes del Grupo 3 y el 'totalComprobante' (su suma, no se guarda) salen de
-  /// _importesResolucionCompra según el régimen de I.R.E. de la Empresa (EMP_CUAIRE): con NPG o SIM son los importes que calcula la aplicación (espejo de
+  /// _importesResolucion según el régimen de I.R.E. de la Empresa (EMP_CUAIRE): con NPG o SIM son los importes que calcula la aplicación (espejo de
   /// ClaseComprasLogica.importesCalculadosResolucion) e ignoran lo guardado; con los demás regímenes gravado 10%/5% y exento son el espejo de los importes del Grupo 1 (COMPRASCAB no
   /// los guarda aparte) e 'importeIreSimple', 'importeIrpSimple' e 'importeNoImputable' se leen de CMC_IMPIRE/CMC_IMPIRP/CMC_IMPNOI. 'yaEnviado' es la marca de envío al Marangatú
   /// de CMC_YAENVI ('S' ya fue enviado / 'N' aún no fue enviado).
@@ -1729,13 +2145,14 @@ class ContaRoutes {
     }
   }
 
-  /// Importes del Grupo 3 de la pestaña Resolución 90/2021 de una compra según el régimen de I.R.E. de la Empresa (EMP_CUAIRE: GEN, SIM, RES o NPG; el I.R.P. no influye): es el
-  /// espejo en el backend de ClaseComprasLogica.importesCalculadosResolucion (lib/opciones/archivos/compras_logica.dart, la MISMA regla) y la suma de los seis es el Total del
-  /// comprobante (lo que se compara con la suma del Debe y la del Haber cuando la compra se envía a Marangatú).
+  /// Importes del Grupo 3 de la pestaña Resolución 90/2021 de una compra o de una venta según el régimen de I.R.E. de la Empresa (EMP_CUAIRE: GEN, SIM, RES o NPG; el I.R.P. no
+  /// influye): es el espejo en el backend de ClaseComprasLogica.importesCalculadosResolucion y de ClaseVentasLogica.importesCalculadosResolucion (la MISMA regla) y la suma de los
+  /// seis es el Total del comprobante (lo que se compara con la suma del Debe y la del Haber).
   ///   · NPG (no paga I.R.E.): gravado 10% = Gravadas 10% + I.V.A. 10%, gravado 5% = Gravadas 5% + I.V.A. 5%, exento = Exentas; I.R.E. Simple, I.R.P. Simple y no imputable = 0.
   ///   · SIM (I.R.E. simple): gravado 10% = I.V.A. 10%, gravado 5% = I.V.A. 5%, exento = 0, I.R.E. Simple = Gravadas 10% + Gravadas 5% + Exentas; I.R.P. Simple y no imputable = 0.
-  ///   · Los demás (GEN, RES o sin registro de Empresa): gravado 10%/5% y exento son el espejo del Grupo 1 y los tres últimos son los guardados en CMC_IMPIRE/CMC_IMPIRP/CMC_IMPNOI.
-  Map<String, double> _importesResolucionCompra(double dGravadas10, double dIva10, double dGravadas5, double dIva5, double dExentas, double dIre, double dIrp, double dNoImput,
+  ///   · Los demás (GEN, RES o sin registro de Empresa): gravado 10%/5% y exento son el espejo del Grupo 1 y los tres últimos son los guardados en la cabecera
+  ///     (CMC_IMPIRE/CMC_IMPIRP/CMC_IMPNOI en Compras, VTC_IMPIRE/VTC_IMPIRP/VTC_IMPNOI en Ventas).
+  Map<String, double> _importesResolucion(double dGravadas10, double dIva10, double dGravadas5, double dIva5, double dExentas, double dIre, double dIrp, double dNoImput,
       String sIre) {
     final String sRegimen = sIre.trim().toUpperCase();
     if (sRegimen == 'NPG') {
@@ -1769,7 +2186,7 @@ class ContaRoutes {
   }
 
   /// Mapea la fila de V_CONTA_ABM_COMPRAS (con sucursal, documento, proveedor y timbrado resueltos) al JSON de la compra + la lista 'detalles'. Los seis importes del Grupo 3 y el
-  /// 'totalComprobante' los deriva _importesResolucionCompra con el régimen de I.R.E. de la Empresa (sIre).
+  /// 'totalComprobante' los deriva _importesResolucion con el régimen de I.R.E. de la Empresa (sIre).
   Map<String, dynamic> _compraDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles, Map<int, String> mapCodigoDoc, String sIre) {
     final double dExentas    = _toDouble(o['cmc_exenta']);
     final double dGravadas10 = _toDouble(o['cmc_grav10']);
@@ -1779,7 +2196,7 @@ class ContaRoutes {
     final double dIre        = _toDouble(o['cmc_impire']);
     final double dIrp        = _toDouble(o['cmc_impirp']);
     final double dNoImput    = _toDouble(o['cmc_impnoi']);
-    final Map<String, double> mapResolucion = _importesResolucionCompra(dGravadas10, dIva10, dGravadas5, dIva5, dExentas, dIre, dIrp, dNoImput, sIre);
+    final Map<String, double> mapResolucion = _importesResolucion(dGravadas10, dIva10, dGravadas5, dIva5, dExentas, dIre, dIrp, dNoImput, sIre);
     double dTotalComprobante = 0;
     for (final double dImporte in mapResolucion.values) {
       dTotalComprobante += dImporte;
@@ -2143,7 +2560,8 @@ class ContaRoutes {
   }
 
   /// DELETE /api/conta/compras/<servid>/<identi>. Borra el asiento de la compra (ASIENTOSDET y ASIENTOSCAB, si CMC_IDEASC apunta a uno), los detalles (COMPRASDET) y la cabecera
-  /// (COMPRASCAB), todo en un solo script con SET BAIL ON.
+  /// (COMPRASCAB), todo en un solo script con SET BAIL ON. Una compra que es la factura de una retención a proveedores (RETPROCAB.RPC_IDECOM = CMC_IDENTI) no se borra:
+  /// primero se borra la retención.
   Future<Response> _borrarCompra(Request req, String servid, String identi) async {
     final int iServidor = int.tryParse(servid) ?? 0;
     final int iIdenti   = int.tryParse(identi) ?? 0;
@@ -2152,6 +2570,11 @@ class ContaRoutes {
 
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
+      // RETPROCAB referencia a la compra por su identificador (RPC_IDECOM = CMC_IDENTI) con una FK sin cascada: mientras haya una retención, la compra no se borra.
+      final List<Map<String, dynamic>> lstRetencion = await oDb.query(
+        'SELECT 1 FROM RETPROCAB WHERE RPC_SERVID = $iServidor AND RPC_IDECOM = $iIdenti',
+      );
+      if (lstRetencion.isNotEmpty) return _error(400, 'La compra tiene retenciones a proveedores asociadas y no se puede eliminar');
       // El asiento de la compra viaja por su identificador (CMC_IDEASC = ASC_IDENTI).
       final List<Map<String, dynamic>> lstCab = await oDb.query(
         'SELECT CMC_IDEASC FROM COMPRASCAB WHERE CMC_SERVID = $iServidor AND CMC_IDENTI = $iIdenti',
@@ -2208,9 +2631,11 @@ class ContaRoutes {
 
   /// GET /api/conta/ventas. Lista las ventas del tenant (V_CONTA_ABM_VENTAS) con la sucursal, el cliente, el documento de venta y el timbrado propio resueltos con LEFT JOIN
   /// (el registro se muestra aunque falte alguna referencia) y las filas de V_CONTA_VENTASDET en la clave 'detalles' (con el número, la subcuenta y el nombre de la cuenta).
-  /// 'total' (Grupo 1) se calcula: exentas + gravadas 10% + IVA 10% + gravadas 5% + IVA 5%. Los importes gravado 10%/5% y exento de la pestaña Resolución 90/2021 son el espejo
-  /// de los importes del Grupo 1 (VENTASCAB no los guarda aparte) e 'importeIreSimple', 'importeIrpSimple' e 'importeNoImputable' se leen de VTC_IMPIRE/VTC_IMPIRP/VTC_IMPNOI.
-  /// 'totalComprobante' es la suma de los seis importes del Grupo 3. 'yaEnviado' es la marca de envío al Marangatú de VTC_YAENVI ('S' ya fue enviado / 'N' aún no fue enviado).
+  /// 'total' (Grupo 1) se calcula: exentas + gravadas 10% + IVA 10% + gravadas 5% + IVA 5%. Los seis importes del Grupo 3 y el 'totalComprobante' (su suma, no se guarda) salen
+  /// de _importesResolucion según el régimen de I.R.E. de la Empresa (EMP_CUAIRE): con NPG o SIM son los importes que calcula la aplicación (espejo de
+  /// ClaseVentasLogica.importesCalculadosResolucion) e ignoran lo guardado; con los demás regímenes gravado 10%/5% y exento son el espejo de los importes del Grupo 1 (VENTASCAB
+  /// no los guarda aparte) e 'importeIreSimple', 'importeIrpSimple' e 'importeNoImputable' se leen de VTC_IMPIRE/VTC_IMPIRP/VTC_IMPNOI. 'yaEnviado' es la marca de envío al
+  /// Marangatú de VTC_YAENVI ('S' ya fue enviado / 'N' aún no fue enviado).
   Future<Response> _listarVentas(Request req) async {
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
@@ -2219,6 +2644,12 @@ class ContaRoutes {
         'WHERE DOC_SERVID = ${Config.servidorNro} ORDER BY DOC_IDENTI',
       );
       final Map<int, String> mapCodigoDoc = _mapCodigoDocumento(lstDoc, _listDocVentasCodigo);
+      // Régimen de I.R.E. de la Empresa (tabla de un solo registro por servidor): define los importes del Grupo 3 de la pestaña Resolución 90/2021 ('GEN', 'SIM', 'RES' o 'NPG'; ''
+      // si no hay registro de Empresa).
+      final List<Map<String, dynamic>> lstEmp = await oDb.query(
+        'SELECT EMP_CUAIRE FROM V_CONTA_ABM_EMPRESA WHERE EMP_SERVID = ${Config.servidorNro}',
+      );
+      final String sIre = lstEmp.isEmpty ? '' : _codigoIre(lstEmp.first['emp_cuaire']);
       final List<Map<String, dynamic>> lstCab = await oDb.query(
         'SELECT C.VTC_SERVID, C.VTC_IDENTI, C.VTC_ANOEJE, C.VTC_IDESUC, C.VTC_IDEASC, C.VTC_NROASI, C.VTC_FECHAX, C.VTC_HORAXX, '
           'C.VTC_IDETDV, C.VTC_NRODOC, C.VTC_CANCUO, C.VTC_IDECLI, C.VTC_IDETIM, '
@@ -2242,26 +2673,28 @@ class ContaRoutes {
       for (final Map<String, dynamic> oDet in lstDet) {
         mapDetalles.putIfAbsent(_toInt(oDet['ven_idecab']), () => <Map<String, dynamic>>[]).add(_ventaDetalleDesdeFila(oDet));
       }
-      return _json(lstCab.map((Map<String, dynamic> o) => _ventaDesdeFila(o, mapDetalles[_toInt(o['vtc_identi'])] ?? <Map<String, dynamic>>[], mapCodigoDoc)).toList());
+      return _json(lstCab.map((Map<String, dynamic> o) => _ventaDesdeFila(o, mapDetalles[_toInt(o['vtc_identi'])] ?? <Map<String, dynamic>>[], mapCodigoDoc, sIre)).toList());
     } on FirebirdException catch (oError) {
       return _error(500, 'Error de BD: $oError');
     }
   }
 
-  /// Mapea la fila de V_CONTA_ABM_VENTAS (con sucursal, documento, cliente y timbrado propio resueltos) al JSON de la venta + la lista 'detalles'. Los importes gravado 10%/5%
-  /// y exento del Grupo 3 son el espejo de los importes del Grupo 1 (VENTASCAB no los guarda aparte); 'importeIreSimple', 'importeIrpSimple' e 'importeNoImputable' salen de
-  /// VTC_IMPIRE/VTC_IMPIRP/VTC_IMPNOI y 'totalComprobante' es la suma de los seis.
-  Map<String, dynamic> _ventaDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles, Map<int, String> mapCodigoDoc) {
+  /// Mapea la fila de V_CONTA_ABM_VENTAS (con sucursal, documento, cliente y timbrado propio resueltos) al JSON de la venta + la lista 'detalles'. Los seis importes del Grupo 3
+  /// y el 'totalComprobante' los deriva _importesResolucion con el régimen de I.R.E. de la Empresa (sIre).
+  Map<String, dynamic> _ventaDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles, Map<int, String> mapCodigoDoc, String sIre) {
     final double dExentas    = _toDouble(o['vtc_exenta']);
     final double dGravadas10 = _toDouble(o['vtc_grav10']);
     final double dIva10      = _toDouble(o['vtc_iva010']);
     final double dGravadas5  = _toDouble(o['vtc_grav05']);
     final double dIva5       = _toDouble(o['vtc_iva005']);
-    final double dGravado10  = dGravadas10 + dIva10;
-    final double dGravado5   = dGravadas5 + dIva5;
     final double dIre        = _toDouble(o['vtc_impire']);
     final double dIrp        = _toDouble(o['vtc_impirp']);
     final double dNoImput    = _toDouble(o['vtc_impnoi']);
+    final Map<String, double> mapResolucion = _importesResolucion(dGravadas10, dIva10, dGravadas5, dIva5, dExentas, dIre, dIrp, dNoImput, sIre);
+    double dTotalComprobante = 0;
+    for (final double dImporte in mapResolucion.values) {
+      dTotalComprobante += dImporte;
+    }
     return <String, dynamic>{
       'servidor'             : o['vtc_servid'],
       'identificador'        : o['vtc_identi'],
@@ -2293,13 +2726,14 @@ class ContaRoutes {
       'gravadas5'            : dGravadas5,
       'iva5'                 : dIva5,
       'total'                : dExentas + dGravadas10 + dIva10 + dGravadas5 + dIva5,
-      'importeGravado10'     : dGravado10,
-      'importeGravado5'      : dGravado5,
-      'importeExento'        : dExentas,
-      'importeIreSimple'     : dIre,
-      'importeIrpSimple'     : dIrp,
-      'importeNoImputable'   : dNoImput,
-      'totalComprobante'     : dGravado10 + dGravado5 + dExentas + dIre + dIrp + dNoImput,
+      'imponibleRenta'       : dIre,
+      'importeGravado10'     : mapResolucion['importeGravado10'],
+      'importeGravado5'      : mapResolucion['importeGravado5'],
+      'importeExento'        : mapResolucion['importeExento'],
+      'importeIreSimple'     : mapResolucion['importeIreSimple'],
+      'importeIrpSimple'     : mapResolucion['importeIrpSimple'],
+      'importeNoImputable'   : mapResolucion['importeNoImputable'],
+      'totalComprobante'     : dTotalComprobante,
       'comentarios'          : (o['vtc_coment'] ?? '').toString().trim(),
       'detalles'             : listDetalles,
     };
@@ -2614,7 +3048,8 @@ class ContaRoutes {
   }
 
   /// DELETE /api/conta/ventas/<servid>/<identi>. Borra el asiento de la venta (ASIENTOSDET y ASIENTOSCAB, si VTC_IDEASC apunta a uno), los detalles (VENTASDET) y la
-  /// cabecera (VENTASCAB), todo en un solo script con SET BAIL ON.
+  /// cabecera (VENTASCAB), todo en un solo script con SET BAIL ON. Una venta que es la factura de una retención a clientes (RETCLICAB.RCC_IDEVEN = VTC_IDENTI) o la factura
+  /// cobrada de una cobranza (COBRANZASCAB.CBC_IDEFAC = VTC_IDENTI) no se borra: primero se borra la retención o la cobranza.
   Future<Response> _borrarVenta(Request req, String servid, String identi) async {
     final int iServidor = int.tryParse(servid) ?? 0;
     final int iIdenti   = int.tryParse(identi) ?? 0;
@@ -2623,6 +3058,16 @@ class ContaRoutes {
 
     final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
     try {
+      // RETCLICAB referencia a la venta por su identificador (RCC_IDEVEN = VTC_IDENTI) con una FK sin cascada: mientras haya una retención, la venta no se borra.
+      final List<Map<String, dynamic>> lstRetencion = await oDb.query(
+        'SELECT 1 FROM RETCLICAB WHERE RCC_SERVID = $iServidor AND RCC_IDEVEN = $iIdenti',
+      );
+      if (lstRetencion.isNotEmpty) return _error(400, 'La venta tiene retenciones a clientes asociadas y no se puede eliminar');
+      // COBRANZASCAB referencia a la venta por su identificador (CBC_IDEFAC = VTC_IDENTI) con una FK sin cascada: mientras haya una cobranza, la venta no se borra.
+      final List<Map<String, dynamic>> lstCobranza = await oDb.query(
+        'SELECT 1 FROM COBRANZASCAB WHERE CBC_SERVID = $iServidor AND CBC_IDEFAC = $iIdenti',
+      );
+      if (lstCobranza.isNotEmpty) return _error(400, 'La venta tiene cobranzas asociadas y no se puede eliminar');
       // El asiento de la venta viaja por su identificador (VTC_IDEASC = ASC_IDENTI).
       final List<Map<String, dynamic>> lstCab = await oDb.query(
         'SELECT VTC_IDEASC FROM VENTASCAB WHERE VTC_SERVID = $iServidor AND VTC_IDENTI = $iIdenti',
@@ -2640,6 +3085,1116 @@ class ContaRoutes {
     } on FirebirdException catch (oError) {
       final String sMsg = oError.message;
       if (sMsg.contains('FOREIGN KEY')) return _error(400, 'La venta está en uso y no se puede eliminar');
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  // ── RETENCIONES A CLIENTES (Cabecera + Detalle) ──────────────────────
+
+  /// GET /api/conta/retenciones-clientes. Lista las retenciones a clientes (RETCLICAB) con la sucursal, el cliente, su tipo de identificación e identificación, el timbrado
+  /// (TIMBRADOS_PROV) con su vigencia, la factura (la venta de RCC_IDEVEN: número y fecha) y los cinco importes de la factura derivados de la venta enlazada: Fecha
+  /// Factura (VTC_FECHAX), Exentas (VTC_EXENTA), Gravadas (VTC_GRAV10 + VTC_GRAV05), I.V.A. (VTC_IVA010 + VTC_IVA005) y Total (exentas + gravadas + I.V.A.);
+  /// más la lista 'detalles' (V_CONTA_RETCLIDET). La retención no guarda los importes de la factura: son siempre los de la venta.
+  Future<Response> _listarRetencionesClientes(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lstCab = await oDb.query(
+        'SELECT C.RCC_SERVID, C.RCC_IDENTI, C.RCC_ANOEJE, C.RCC_IDESUC, C.RCC_IDEASC, C.RCC_NROASI, C.RCC_FECHAX, '
+          'C.RCC_CODSUC, C.RCC_NOMSUC, C.RCC_CNSUCU, C.RCC_IDECLI, C.RCC_CODCLI, C.RCC_NOMCLI, C.RCC_CNCLIE, '
+          'C.RCC_COMNRO, C.RCC_IDETIM, C.RCC_NUMTIM, C.RCC_TIMINI, C.RCC_TIMFIN, '
+          'C.RCC_IDEVEN, C.RCC_FECVEN, C.RCC_NRODOC, '
+          'C.RCC_SINIVA, C.RCC_IVATRA, C.RCC_PORIVA, C.RCC_RETIVA, C.RCC_PORREN, C.RCC_RETREN, CAST(C.RCC_COMENT AS VARCHAR(500)) AS RCC_COMENT, '
+          'CL.CLI_CODTDI, CL.CLI_NROIDE, '
+          'V.VTC_EXENTA, V.VTC_GRAV10, V.VTC_GRAV05, V.VTC_IVA010, V.VTC_IVA005 '
+        'FROM V_CONTA_ABM_RETCLI C '
+          'LEFT JOIN V_CONTA_ABM_CLIENTES CL ON CL.CLI_SERVID = C.RCC_SERVID AND CL.CLI_IDENTI = C.RCC_IDECLI '
+          'LEFT JOIN V_CONTA_ABM_VENTAS V ON V.VTC_SERVID = C.RCC_SERVID AND V.VTC_IDENTI = C.RCC_IDEVEN '
+        'WHERE C.RCC_SERVID = ${Config.servidorNro} ORDER BY C.RCC_ANOEJE DESC, C.RCC_FECHAX DESC, C.RCC_IDENTI DESC',
+      );
+      final List<Map<String, dynamic>> lstDet = await oDb.query(
+        'SELECT D.RCD_IDECAB, D.RCD_NUMCUE, D.RCD_NUMSUB, D.RCD_NOMCUE, D.RCD_DEBEXX, D.RCD_HABERX, CAST(D.RCD_COMENT AS VARCHAR(500)) AS RCD_COMENT '
+        'FROM V_CONTA_RETCLIDET D WHERE D.RCD_SERVID = ${Config.servidorNro} ORDER BY D.RCD_IDECAB, D.RCD_IDENTI',
+      );
+      final Map<int, List<Map<String, dynamic>>> mapDetalles = <int, List<Map<String, dynamic>>>{};
+      for (final Map<String, dynamic> oDet in lstDet) {
+        mapDetalles.putIfAbsent(_toInt(oDet['rcd_idecab']), () => <Map<String, dynamic>>[]).add(_retencionClienteDetalleDesdeFila(oDet));
+      }
+      return _json(lstCab.map((Map<String, dynamic> o) => _retencionClienteDesdeFila(o, mapDetalles[_toInt(o['rcc_identi'])] ?? <Map<String, dynamic>>[])).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// Mapea la fila de V_CONTA_ABM_RETCLI (con el cliente y la venta enlazada resueltos) al JSON de la retención + la lista 'detalles'. 'ventaId' es el identificador de la
+  /// factura (RCC_IDEVEN = VTC_IDENTI) y los cinco importes de la factura son los de esa venta (no son columnas de RETCLICAB).
+  Map<String, dynamic> _retencionClienteDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles) {
+    final double dExentas   = _toDouble(o['vtc_exenta']);
+    final double dGravadas  = _toDouble(o['vtc_grav10']) + _toDouble(o['vtc_grav05']);
+    final double dIva       = _toDouble(o['vtc_iva010']) + _toDouble(o['vtc_iva005']);
+    final double dRetIva    = _toDouble(o['rcc_retiva']);
+    final double dRetRenta  = _toDouble(o['rcc_retren']);
+    return <String, dynamic>{
+      'servidor'                 : o['rcc_servid'],
+      'identificador'            : o['rcc_identi'],
+      'ejercicio'                : o['rcc_anoeje'],
+      'sucursalCodigo'           : (o['rcc_codsuc'] ?? '').toString().trim(),
+      'sucursalNombre'           : (o['rcc_nomsuc'] ?? '').toString(),
+      'sucursalEtiqueta'         : (o['rcc_cnsucu'] ?? '').toString(),
+      'numeroAsiento'            : _toInt(o['rcc_nroasi']),
+      'fecha'                    : _fechaFirebirdADdMmAaaa(o['rcc_fechax']),
+      'clienteCodigo'            : (o['rcc_codcli'] ?? '').toString().trim(),
+      'clienteNombre'            : (o['rcc_nomcli'] ?? '').toString(),
+      'clienteEtiqueta'          : (o['rcc_cnclie'] ?? '').toString(),
+      'tipoIdentificacion'       : _tipoIdentificacionTercero((o['cli_codtdi'] ?? '').toString()),
+      'identificacion'           : (o['cli_nroide'] ?? '').toString().trim(),
+      'comprobanteRetencion'     : (o['rcc_comnro'] ?? '').toString().trim(),
+      'timbradoNumero'           : (o['rcc_numtim'] ?? '').toString().trim(),
+      'vigenteDesde'             : _fechaFirebirdADdMmAaaa(o['rcc_timini']),
+      'vigenteHasta'             : _fechaFirebirdADdMmAaaa(o['rcc_timfin']),
+      'factura'                  : (o['rcc_nrodoc'] ?? '').toString().trim(),
+      'ventaId'                  : _toInt(o['rcc_ideven']),
+      'fechaFactura'             : _fechaFirebirdADdMmAaaa(o['rcc_fecven']),
+      'exentas'                  : dExentas,
+      'gravadas'                 : dGravadas,
+      'iva'                      : dIva,
+      'total'                    : dExentas + dGravadas + dIva,
+      'valorTransaccionSinIva'   : _toDouble(o['rcc_siniva']),
+      'ivaIncluido'              : _toDouble(o['rcc_ivatra']),
+      'retencionIvaPorcentaje'   : _toInt(o['rcc_poriva']),
+      'importeRetenidoIva'       : dRetIva,
+      'retencionRentaPorcentaje' : _toInt(o['rcc_porren']),
+      'importeRetenidoRenta'     : dRetRenta,
+      'importeTotalRetencion'    : dRetIva + dRetRenta,
+      'comentarios'              : (o['rcc_coment'] ?? '').toString().trim(),
+      'detalles'                 : listDetalles,
+    };
+  }
+
+  /// Mapea la fila de V_CONTA_RETCLIDET (con el número, la subcuenta y el nombre de la cuenta resueltos) al JSON del detalle de la retención.
+  Map<String, dynamic> _retencionClienteDetalleDesdeFila(Map<String, dynamic> o) => <String, dynamic>{
+    'numeroCuenta'    : (o['rcd_numcue'] ?? '').toString().trim(),
+    'numeroSubcuenta' : (o['rcd_numsub'] ?? '').toString().trim(),
+    'nombreCuenta'    : (o['rcd_nomcue'] ?? '').toString(),
+    'debe'            : _toDouble(o['rcd_debexx']),
+    'haber'           : _toDouble(o['rcd_haberx']),
+    'concepto'        : (o['rcd_coment'] ?? '').toString().trim(),
+  };
+
+  /// POST /api/conta/retenciones-clientes. Body: { identificador, ejercicio, sucursal (SUC_IDENTI), fecha (dd/mm/aaaa), cliente (CLI_IDENTI), comprobanteRetencion,
+  /// timbrado (TIM_IDENTI de TIMBRADOS_PROV), factura (VTC_IDENTI de VENTASCAB), valorTransaccionSinIva, ivaIncluido, retencionIvaPorcentaje, importeRetenidoIva,
+  /// retencionRentaPorcentaje, importeRetenidoRenta, importeTotalRetencion, comentarios, detalles: [ { cuenta (CUE_IDENTI), debe, haber, concepto } ] }.
+  /// Los registros de las tablas relacionadas viajan SIEMPRE por su identificador (sucursal, cliente, timbrado, factura y cuenta de cada fila), nunca por un código ni por un
+  /// número. Los importes de la factura (Fecha Factura, Exentas, Gravadas, I.V.A. y Total) no se guardan: salen de la venta enlazada (RCC_IDEVEN). El Valor de la transacción
+  /// sin I.V.A. y el I.V.A. incluido sí se guardan (RCC_SINIVA y RCC_IVATRA): el front los copia de la venta (Exentas + Gravadas y el I.V.A.).
+  /// Validaciones: ejercicio 2020..año actual; fecha real dentro del ejercicio; sucursal, cliente, timbrado y factura existentes (la factura, además, del cliente y del
+  /// ejercicio de la retención); el timbrado activo y vigente en la Fecha de la retención (TIM_FECINI <= fecha <= TIM_FECFIN, sin TIM_FECFIN vale el 31/12/2099);
+  /// Comprobante de Retención N° con la máscara 999-999-9999999 y los grupos en rango (el CHECK de la tabla exige sus 15 caracteres); porcentajes 0..100; importes >= 0 y la
+  /// suma del I.V.A. retenido y de la renta retenida mayor que cero; comentarios hasta 500 y concepto hasta 100; al menos una fila de detalle, por fila un solo lado Debe o
+  /// Haber mayor que cero y la cuenta asentable en el Plan del ejercicio y la sucursal; suma del Debe = suma del Haber = Importe total de la retención; no se repite cliente +
+  /// timbrado + comprobante en otra retención.
+  /// La retención graba su asiento contable en la misma llamada: primero se crea o se rehace el asiento (SP_CONTA_GRABAR_ASIENTOSCAB y SP_CONTA_GRABAR_ASIENTOSDET con las
+  /// mismas filas del detalle de la retención: cuenta CUE_IDENTI, Debe, Haber y concepto; el comentario del asiento es el de la retención) y después la cabecera con
+  /// SP_CONTA_GRABAR_RETCLICAB, a la que se le pasa el ASC_IDENTI del asiento en RCC_IDEASC (5º parámetro): la retención se enlaza con su asiento por identificador, nunca
+  /// por el número. Los detalles de la retención van con SP_CONTA_GRABAR_RETCLIDET en el mismo script con SET BAIL ON. Al modificar se conserva el asiento enlazado (mismo
+  /// ASC_IDENTI y mismo ASC_NUMERO); si el asiento enlazado ya no existe se crea uno nuevo. Devuelve { identificador, numeroAsiento }.
+  Future<Response> _grabarRetencionCliente(Request req) async {
+
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+    final int iEjercicio     = _toInt(oBody['ejercicio']);
+    if (iIdentificador < 0) return _error(400, 'Identificador inválido');
+    if (iEjercicio < 2020 || iEjercicio > DateTime.now().year) return _error(400, 'Ejercicio inválido');
+
+    final int iSucursal = _toInt(oBody['sucursal']);
+    if (iSucursal <= 0) return _error(400, 'Sucursal es obligatoria');
+
+    // Fecha en formato dd/mm/aaaa y sin desbordes (DateTime.parse normaliza los días fuera de rango).
+    final RegExpMatch? oMatchFecha = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch((oBody['fecha'] as String?)?.trim() ?? '');
+    if (oMatchFecha == null) return _error(400, 'Fecha inválida (dd/mm/aaaa)');
+    final int iDia = int.parse(oMatchFecha.group(1)!);
+    final int iMes = int.parse(oMatchFecha.group(2)!);
+    final int iAno = int.parse(oMatchFecha.group(3)!);
+    final DateTime? fFecha = DateTime.tryParse('${iAno.toString().padLeft(4, '0')}-${iMes.toString().padLeft(2, '0')}-${iDia.toString().padLeft(2, '0')}');
+    if (fFecha == null || fFecha.day != iDia || fFecha.month != iMes || fFecha.year != iAno) return _error(400, 'Fecha inválida (dd/mm/aaaa)');
+
+    // La fecha debe estar dentro del ejercicio: desde el 01/01 del ejercicio hasta hoy (ejercicio actual) o hasta el 31/12 del ejercicio (ejercicio anterior).
+    final DateTime fDesde = DateTime(iEjercicio, 1, 1);
+    final DateTime fHasta = (iEjercicio == DateTime.now().year) ? DateTime.now() : DateTime(iEjercicio, 12, 31);
+    if (fFecha.isBefore(fDesde) || fFecha.isAfter(fHasta)) {
+      return _error(400, 'La fecha debe estar dentro del ejercicio $iEjercicio (entre el 01/01/$iEjercicio y el 31/12/$iEjercicio, o la fecha de hoy si es el ejercicio actual)');
+    }
+
+    final int iCliente = _toInt(oBody['cliente']);
+    if (iCliente <= 0) return _error(400, 'Cliente es obligatorio');
+
+    // Comprobante de Retención N°: máscara 999-999-9999999 (RETCLICAB exige sus 15 caracteres) y ningún grupo compuesto solamente por ceros.
+    final String sComprobante = (oBody['comprobanteRetencion'] as String?)?.trim() ?? '';
+    if (!RegExp(r'^\d{3}-\d{3}-\d{7}$').hasMatch(sComprobante)) {
+      return _error(400, 'El Comprobante de Retención N° debe tener el formato 999-999-9999999');
+    }
+    if (sComprobante.split('-').any((String s) => RegExp(r'^0+$').hasMatch(s))) {
+      return _error(400, 'El Comprobante de Retención N° tiene un grupo fuera de rango. Los valores válidos son 001-999, 001-999 y 0000001-9999999');
+    }
+
+    final int iTimbradoId = _toInt(oBody['timbrado']);
+    if (iTimbradoId <= 0) return _error(400, 'Timbrado N° es obligatorio');
+
+    final int iFacturaId = _toInt(oBody['factura']);
+    if (iFacturaId <= 0) return _error(400, 'Factura N° es obligatoria');
+
+    // Importes: el I.V.A. y la renta retenidos tienen que ser >= 0 y su suma mayor que cero (CHECK de RETCLICAB); los porcentajes son SMALLINT 0..100.
+    final double dSinIva = _toDouble(oBody['valorTransaccionSinIva']);
+    final double dIvaTra = _toDouble(oBody['ivaIncluido']);
+    final double dRetIva = _toDouble(oBody['importeRetenidoIva']);
+    final double dRetRen = _toDouble(oBody['importeRetenidoRenta']);
+    final int iPorIva    = _toInt(oBody['retencionIvaPorcentaje']);
+    final int iPorRen    = _toInt(oBody['retencionRentaPorcentaje']);
+    for (final double dValor in <double>[dSinIva, dIvaTra, dRetIva, dRetRen]) {
+      if (dValor < 0) return _error(400, 'Los importes no pueden ser negativos');
+    }
+    if (iPorIva < 0 || iPorIva > 100) return _error(400, 'El porcentaje de retención del I.V.A. debe estar entre 0 y 100');
+    if (iPorRen < 0 || iPorRen > 100) return _error(400, 'El porcentaje de retención de renta debe estar entre 0 y 100');
+    if (dRetIva + dRetRen <= 0) {
+      return _error(400, 'Debe ingresar un importe mayor que cero en el Importe retenido del I.V.A. o en el Importe retenido de renta');
+    }
+
+    final String sComentarios = ((oBody['comentarios'] ?? oBody['comentario']) as String?)?.trim() ?? '';
+    if (sComentarios.length > 500) return _error(400, 'Comentarios demasiado largos (máximo 500 caracteres)');
+
+    final List<dynamic> listFilas = (oBody['detalles'] is List) ? (oBody['detalles'] as List<dynamic>) : <dynamic>[];
+    if (listFilas.isEmpty) return _error(400, 'Debes ingresar al menos una fila de detalle');
+
+    // Detalle: los importes se manejan en diezmilésimas (NUMERIC(17,4)) para comparar las sumas sin ruido de punto flotante.
+    final List<Map<String, dynamic>> listDetalles = <Map<String, dynamic>>[];
+    int iTotalDebe  = 0;
+    int iTotalHaber = 0;
+    for (final dynamic oFila in listFilas) {
+      if (oFila is! Map) return _error(400, 'Detalle inválido');
+      final int iCuenta      = _toInt(oFila['cuenta']);
+      final int iDebe        = (_toDouble(oFila['debe'])  * 10000).round();
+      final int iHaber       = (_toDouble(oFila['haber']) * 10000).round();
+      final String sConcepto = (oFila['concepto'] as String?)?.trim() ?? '';
+      if (iCuenta <= 0)              return _error(400, 'Cada fila de detalle debe tener una cuenta');
+      if (iDebe < 0 || iHaber < 0)   return _error(400, 'Los importes no pueden ser negativos');
+      if (iDebe > 0 && iHaber > 0)   return _error(400, 'Cada fila de detalle debe tener importe solo en el Debe o solo en el Haber');
+      if (iDebe == 0 && iHaber == 0) return _error(400, 'Cada fila de detalle debe tener un importe mayor que cero en el Debe o en el Haber');
+      if (sConcepto.length > 100)    return _error(400, 'El concepto de una fila del detalle es demasiado largo (máximo 100 caracteres)');
+      iTotalDebe  += iDebe;
+      iTotalHaber += iHaber;
+      // Cada fila viaja con el identificador de su cuenta en el Plan (CUE_IDENTI), nunca con el número.
+      listDetalles.add(<String, dynamic>{'cuenta': iCuenta, 'debe': iDebe, 'haber': iHaber, 'concepto': sConcepto});
+    }
+    // La grilla del detalle ES el asiento de la retención: la suma del Debe, la del Haber y el Importe total de la retención tienen que ser el mismo número y mayores que cero.
+    final int iTotalRetencion = ((dRetIva + dRetRen) * 10000).round();
+    if (iTotalDebe <= 0 || iTotalDebe != iTotalHaber || iTotalDebe != iTotalRetencion) {
+      return _error(400, 'La suma del Debe y la suma del Haber deben ser iguales al Importe total de la retención y mayores que cero');
+    }
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      // Sucursal por su identificador (SUC_IDENTI).
+      final List<Map<String, dynamic>> lstSuc = await oDb.query(
+        'SELECT 1 FROM SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} AND SUC_IDENTI = $iSucursal',
+      );
+      if (lstSuc.isEmpty) return _error(400, 'La sucursal no existe');
+
+      // Cliente por su identificador (CLI_IDENTI).
+      final List<Map<String, dynamic>> lstCli = await oDb.query(
+        'SELECT 1 FROM CLIENTES WHERE CLI_SERVID = ${Config.servidorNro} AND CLI_IDENTI = $iCliente',
+      );
+      if (lstCli.isEmpty) return _error(400, 'El cliente no existe');
+
+      // Timbrado (de proveedores) por su identificador (TIM_IDENTI): debe existir, estar activo, AFECTAR A RETENCIONES (TIM_AFERET = 'T'; TIM_AFERET es D_BOOLEAN y se lee
+      // como 'T'/'F') y estar VIGENTE en la Fecha de la retención (TIM_FECINI <= fecha <= TIM_FECFIN; sin TIM_FECFIN la vigencia vale hasta el 31/12/2099). Sin TIM_FECINI no
+      // se puede comprobar.
+      final List<Map<String, dynamic>> lstTim = await oDb.query(
+        'SELECT TIM_IDENTI, TRIM(TIM_NUMERO) AS TIM_NUMERO, TIM_FECINI, TIM_FECFIN, TIM_AFERET FROM TIMBRADOS_PROV '
+        "WHERE TIM_SERVID = ${Config.servidorNro} AND TIM_IDENTI = $iTimbradoId AND TIM_ESTADO = 'A'",
+      );
+      if (lstTim.isEmpty) return _error(400, 'El Timbrado N° no existe');
+      final String sNumeroTimbrado = (lstTim.first['tim_numero'] ?? '').toString().trim();
+      if ((lstTim.first['tim_aferet'] ?? 'F').toString() != 'T') {
+        return _error(400, 'El Timbrado N° $sNumeroTimbrado no afecta a las Retenciones');
+      }
+      final DateTime? fTimbradoIni = _fechaDdMmAaaaADateTime(_fechaFirebirdADdMmAaaa(lstTim.first['tim_fecini']));
+      final DateTime fTimbradoFin  = _fechaDdMmAaaaADateTime(_fechaFirebirdADdMmAaaa(lstTim.first['tim_fecfin'])) ?? DateTime(2099, 12, 31);
+      if (fTimbradoIni == null || fFecha.isBefore(fTimbradoIni) || fFecha.isAfter(fTimbradoFin)) {
+        return _error(400, 'El Timbrado N° $sNumeroTimbrado no está vigente en la Fecha de la retención');
+      }
+
+      // Factura N°: la venta enlazada (VTC_IDENTI) tiene que existir, ser del cliente elegido y del ejercicio de la retención.
+      final List<Map<String, dynamic>> lstVen = await oDb.query(
+        'SELECT VTC_IDENTI, VTC_IDECLI, VTC_ANOEJE, TRIM(VTC_NRODOC) AS VTC_NRODOC FROM VENTASCAB '
+        'WHERE VTC_SERVID = ${Config.servidorNro} AND VTC_IDENTI = $iFacturaId',
+      );
+      if (lstVen.isEmpty) return _error(400, 'La Factura N° no existe');
+      if (_toInt(lstVen.first['vtc_idecli']) != iCliente) return _error(400, 'La Factura N° no es del cliente elegido');
+      if (_toInt(lstVen.first['vtc_anoeje']) != iEjercicio) return _error(400, 'La Factura N° no es del ejercicio de la retención');
+
+      // RETCLICAB tiene clave única de cliente + timbrado + número de comprobante (UQ_RETCLICAB): no se repite en otra retención.
+      final List<Map<String, dynamic>> lstDup = await oDb.query(
+        'SELECT RCC_IDENTI FROM RETCLICAB WHERE RCC_SERVID = ${Config.servidorNro} AND RCC_IDECLI = $iCliente AND RCC_IDETIM = $iTimbradoId '
+        'AND TRIM(RCC_COMNRO) = ${FirebirdService.escape(sComprobante)} AND RCC_IDENTI <> $iIdentificador',
+      );
+      if (lstDup.isNotEmpty) return _error(400, 'Ya existe una retención con ese cliente, timbrado y comprobante');
+
+      // Cada cuenta del detalle debe ser asentable en el Plan del mismo servidor + ejercicio + sucursal: la cuenta viaja por su identificador (CUE_IDENTI), como en Asientos.
+      final Set<int> setCuentas = listDetalles.map((Map<String, dynamic> o) => o['cuenta'] as int).toSet();
+      final List<Map<String, dynamic>> lstPlan = await oDb.query(
+        'SELECT CUE_IDENTI FROM CUENTAS '
+        "WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal AND CUE_ASENTA = 'T' "
+        'AND CUE_IDENTI IN (${setCuentas.join(', ')})',
+      );
+      final Set<int> setCuentasPlan = lstPlan.map((Map<String, dynamic> o) => _toInt(o['cue_identi'])).toSet();
+      for (int i = 0; i < listDetalles.length; i++) {
+        if (!setCuentasPlan.contains(listDetalles[i]['cuenta'] as int)) {
+          return _error(400, 'Fila ${i + 1}: la cuenta no existe o no es asentable en el Plan de este ejercicio y sucursal');
+        }
+      }
+
+      // Al modificar: la retención debe existir y se conserva el asiento enlazado (RCC_IDEASC = ASC_IDENTI, nunca el número del asiento).
+      int iAsientoId     = 0;
+      int iNumeroAsiento = 0;
+      if (iIdentificador > 0) {
+        final List<Map<String, dynamic>> lstCab = await oDb.query(
+          'SELECT RCC_IDEASC FROM RETCLICAB WHERE RCC_SERVID = ${Config.servidorNro} AND RCC_IDENTI = $iIdentificador',
+        );
+        if (lstCab.isEmpty) return _error(400, 'La retención no existe');
+        final int iAsientoActual = _toInt(lstCab.first['rcc_ideasc']);
+        if (iAsientoActual > 0) {
+          final List<Map<String, dynamic>> lstAsi = await oDb.query(
+            'SELECT ASC_IDENTI, ASC_NUMERO FROM ASIENTOSCAB WHERE ASC_SERVID = ${Config.servidorNro} AND ASC_IDENTI = $iAsientoActual',
+          );
+          if (lstAsi.isNotEmpty) {
+            iAsientoId     = _toInt(lstAsi.first['asc_identi']);
+            iNumeroAsiento = _toInt(lstAsi.first['asc_numero']);
+          }
+        }
+      }
+
+      // El asiento de la retención (cabecera y filas) y la retención (cabecera y filas) se graban en UN solo script con SET BAIL ON y un EXECUTE BLOCK: todo corre en la
+      // misma transacción, así que si cualquier paso falla (por ejemplo una cuenta repetida en el detalle) no queda nada grabado a medias. El asiento va primero porque
+      // RETCLICAB.RCC_IDEASC guarda su ASC_IDENTI: al crear se pasa ASC_NUMERO = 0 y el trigger de ASIENTOSCAB asigna el número; al modificar se conservan ASC_IDENTI y
+      // ASC_NUMERO y se rehacen las filas de los dos. Si el asiento enlazado ya no existe (iAsientoId = 0) se crea uno nuevo.
+      final String sFechaSql  = _fechaCastSql('${iDia.toString().padLeft(2, '0')}/${iMes.toString().padLeft(2, '0')}/$iAno');
+      final String sComentSql = FirebirdService.escape(sComentarios);
+      final StringBuffer oScript = StringBuffer('SET BAIL ON;\nSET TERM ^ ;\n');
+      oScript.write('EXECUTE BLOCK\nAS\n  DECLARE VARIABLE ID_ASIENTO INTEGER;\n  DECLARE VARIABLE ID_RETENCION INTEGER;\nBEGIN\n');
+      oScript.write(
+        '  EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSCAB('
+        '${Config.servidorNro}, $iAsientoId, $iEjercicio, $iSucursal, $sFechaSql, $iNumeroAsiento, $sComentSql) RETURNING_VALUES ID_ASIENTO;\n',
+      );
+      // Cabecera: SP_CONTA_GRABAR_RETCLICAB con sus 17 parámetros en el orden de las columnas de RETCLICAB. RCC_IDEASC (5º parámetro) es el ASC_IDENTI del asiento recién
+      // grabado (:ID_ASIENTO); RCC_IDEVEN es la venta enlazada (VTC_IDENTI = la factura) y RCC_IDETIM el timbrado de proveedores (TIM_IDENTI).
+      oScript.write(
+        '  EXECUTE PROCEDURE SP_CONTA_GRABAR_RETCLICAB('
+        '${Config.servidorNro}, $iIdentificador, $iEjercicio, $iSucursal, :ID_ASIENTO, $sFechaSql, '
+        '$iCliente, ${FirebirdService.escape(sComprobante)}, $iTimbradoId, $iFacturaId, '
+        '${dSinIva.toStringAsFixed(4)}, ${dIvaTra.toStringAsFixed(4)}, $iPorIva, ${dRetIva.toStringAsFixed(4)}, $iPorRen, ${dRetRen.toStringAsFixed(4)}, '
+        '$sComentSql) RETURNING_VALUES ID_RETENCION;\n',
+      );
+      // Detalles del asiento y de la retención: se borran los previos de los dos y se insertan todas las filas nuevas (las del asiento son las mismas de la retención:
+      // cuenta, Debe, Haber y concepto). SP_CONTA_GRABAR_ASIENTOSDET y SP_CONTA_GRABAR_RETCLIDET no devuelven valor.
+      oScript.write('  DELETE FROM ASIENTOSDET WHERE ASI_SERVID = ${Config.servidorNro} AND ASI_IDECAB = :ID_ASIENTO;\n');
+      oScript.write('  DELETE FROM RETCLIDET WHERE RCD_SERVID = ${Config.servidorNro} AND RCD_IDECAB = :ID_RETENCION;\n');
+      for (final Map<String, dynamic> oDet in listDetalles) {
+        final String sDebe  = ((oDet['debe']  as int) / 10000).toStringAsFixed(4);
+        final String sHaber = ((oDet['haber'] as int) / 10000).toStringAsFixed(4);
+        oScript.write(
+          '  EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSDET(${Config.servidorNro}, 0, :ID_ASIENTO, ${oDet['cuenta']}, $sDebe, $sHaber, '
+          '${FirebirdService.escape(oDet['concepto'] as String)});\n',
+        );
+      }
+      for (final Map<String, dynamic> oDet in listDetalles) {
+        final String sDebe  = ((oDet['debe']  as int) / 10000).toStringAsFixed(4);
+        final String sHaber = ((oDet['haber'] as int) / 10000).toStringAsFixed(4);
+        oScript.write(
+          '  EXECUTE PROCEDURE SP_CONTA_GRABAR_RETCLIDET(${Config.servidorNro}, 0, :ID_RETENCION, ${oDet['cuenta']}, $sDebe, $sHaber, '
+          '${FirebirdService.escape(oDet['concepto'] as String)});\n',
+        );
+      }
+      oScript.write('END^\nSET TERM ; ^\n');
+      await oDb.execute(oScript.toString());
+
+      // La retención recién grabada (por su identificador al modificar, o por cliente + timbrado + comprobante al crear) y el número de su asiento: el enlace es siempre
+      // RETCLICAB.RCC_IDEASC = ASIENTOSCAB.ASC_IDENTI y el número sale de ASIENTOSCAB.ASC_NUMERO (lo mismo que expone V_CONTA_ABM_RETCLI.RCC_NROASI).
+      final List<Map<String, dynamic>> lstGrabada = await oDb.query(
+        'SELECT FIRST 1 R.RCC_IDENTI, A.ASC_NUMERO FROM RETCLICAB R '
+        'LEFT JOIN ASIENTOSCAB A ON A.ASC_SERVID = R.RCC_SERVID AND A.ASC_IDENTI = R.RCC_IDEASC '
+        'WHERE R.RCC_SERVID = ${Config.servidorNro} AND '
+        '${(iIdentificador > 0) ? 'R.RCC_IDENTI = $iIdentificador' : 'R.RCC_IDECLI = $iCliente AND R.RCC_IDETIM = $iTimbradoId AND TRIM(R.RCC_COMNRO) = ${FirebirdService.escape(sComprobante)}'} '
+        'ORDER BY R.RCC_IDENTI DESC',
+      );
+      if (lstGrabada.isEmpty) return _error(500, 'No se pudo recuperar la retención recién grabada');
+      final int iIdRetencion = _toInt(lstGrabada.first['rcc_identi']);
+      iNumeroAsiento = _toInt(lstGrabada.first['asc_numero']);
+      return _json(<String, dynamic>{'identificador': iIdRetencion, 'numeroAsiento': iNumeroAsiento});
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('UQ_RETCLIDET')) return _error(400, 'La misma cuenta no puede repetirse en dos filas del detalle');
+      if (sMsg.contains('CHK_RETCLIDET')) return _error(400, 'Cada fila de detalle debe tener importe solo en el Debe o solo en el Haber');
+      if (sMsg.contains('UQ_RETCLICAB')) return _error(400, 'Ya existe una retención con ese cliente, timbrado y comprobante');
+      if (sMsg.contains('CHK_RETCLICAB1')) return _error(400, 'Debe ingresar un importe mayor que cero en el Importe retenido del I.V.A. o en el Importe retenido de renta');
+      if (sMsg.contains('CHK_RETCLICAB')) return _error(400, 'El Comprobante de Retención N° debe tener el formato 999-999-9999999');
+      if (sMsg.contains('FOREIGN KEY')) return _error(400, 'La sucursal, el cliente, el timbrado, la factura o una cuenta del detalle no existe');
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// DELETE /api/conta/retenciones-clientes/<servid>/<identi>. Borra el asiento de la retención (ASIENTOSDET y ASIENTOSCAB, si RCC_IDEASC apunta a uno), los detalles
+  /// (RETCLIDET) y la cabecera (RETCLICAB), todo en un solo script con SET BAIL ON. RETCLICAB.RCC_IDEASC no tiene FK: el asiento se borra a mano, igual que el de una
+  /// compra o una venta.
+  Future<Response> _borrarRetencionCliente(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      // El asiento de la retención viaja por su identificador (RCC_IDEASC = ASC_IDENTI).
+      final List<Map<String, dynamic>> lstCab = await oDb.query(
+        'SELECT RCC_IDEASC FROM RETCLICAB WHERE RCC_SERVID = $iServidor AND RCC_IDENTI = $iIdenti',
+      );
+      final int iAsientoId = (lstCab.isEmpty) ? 0 : _toInt(lstCab.first['rcc_ideasc']);
+      final StringBuffer oScript = StringBuffer('SET BAIL ON;\n');
+      if (iAsientoId > 0) {
+        oScript.write('DELETE FROM ASIENTOSDET WHERE ASI_SERVID = $iServidor AND ASI_IDECAB = $iAsientoId;\n');
+        oScript.write('DELETE FROM ASIENTOSCAB WHERE ASC_SERVID = $iServidor AND ASC_IDENTI = $iAsientoId;\n');
+      }
+      oScript.write('DELETE FROM RETCLIDET WHERE RCD_SERVID = $iServidor AND RCD_IDECAB = $iIdenti;\n');
+      oScript.write('DELETE FROM RETCLICAB WHERE RCC_SERVID = $iServidor AND RCC_IDENTI = $iIdenti');
+      await oDb.execute(oScript.toString());
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('FOREIGN KEY')) return _error(400, 'La retención está en uso y no se puede eliminar');
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  // ── RETENCIONES A PROVEEDORES (Cabecera + Detalle) ────────────────────
+
+  /// GET /api/conta/retenciones-proveedores. Lista las retenciones a proveedores (V_CONTA_ABM_RETPRO) con la sucursal, el proveedor, su tipo de identificación e
+  /// identificación, el timbrado propio con su vigencia, la factura (la compra de RPC_IDECOM: número y fecha) y los cinco importes de la factura derivados de la compra
+  /// enlazada: Fecha Factura (CMC_FECHAX), Exentas (CMC_EXENTA), Gravadas (CMC_GRAV10 + CMC_GRAV05), I.V.A. (CMC_IVA010 + CMC_IVA005) y Total (exentas + gravadas + I.V.A.);
+  /// más la lista 'detalles' (V_CONTA_RETPRODET). La retención no guarda los importes de la factura: son siempre los de la compra.
+  Future<Response> _listarRetencionesProveedores(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lstCab = await oDb.query(
+        'SELECT C.RPC_SERVID, C.RPC_IDENTI, C.RPC_ANOEJE, C.RPC_IDESUC, C.RPC_IDEASC, C.RPC_NROASI, C.RPC_FECHAX, '
+          'C.RPC_CODSUC, C.RPC_NOMSUC, C.RPC_CNSUCU, C.RPC_IDEPRO, C.RPC_CODPRO, C.RPC_NOMPRO, C.RPC_CNPROV, '
+          'C.RPC_COMNRO, C.RPC_IDETIM, C.RPC_NUMTIM, C.RPC_TIMINI, C.RPC_TIMFIN, '
+          'C.RPC_IDECOM, C.RPC_FECCOM, C.RPC_NRODOC, '
+          'C.RPC_SINIVA, C.RPC_IVATRA, C.RPC_PORIVA, C.RPC_RETIVA, C.RPC_PORREN, C.RPC_RETREN, CAST(C.RPC_COMENT AS VARCHAR(500)) AS RPC_COMENT, '
+          'P.PRO_CODTDI, P.PRO_NROIDE, '
+          'K.CMC_EXENTA, K.CMC_GRAV10, K.CMC_GRAV05, K.CMC_IVA010, K.CMC_IVA005 '
+        'FROM V_CONTA_ABM_RETPRO C '
+          'LEFT JOIN V_CONTA_ABM_PROVEEDORES P ON P.PRO_SERVID = C.RPC_SERVID AND P.PRO_IDENTI = C.RPC_IDEPRO '
+          'LEFT JOIN V_CONTA_ABM_COMPRAS K ON K.CMC_SERVID = C.RPC_SERVID AND K.CMC_IDENTI = C.RPC_IDECOM '
+        'WHERE C.RPC_SERVID = ${Config.servidorNro} ORDER BY C.RPC_ANOEJE DESC, C.RPC_FECHAX DESC, C.RPC_IDENTI DESC',
+      );
+      final List<Map<String, dynamic>> lstDet = await oDb.query(
+        'SELECT D.RPD_IDECAB, D.RPD_NUMCUE, D.RPD_NUMSUB, D.RPD_NOMCUE, D.RPD_DEBEXX, D.RPD_HABERX, CAST(D.RPD_COMENT AS VARCHAR(500)) AS RPD_COMENT '
+        'FROM V_CONTA_RETPRODET D WHERE D.RPD_SERVID = ${Config.servidorNro} ORDER BY D.RPD_IDECAB, D.RPD_IDENTI',
+      );
+      final Map<int, List<Map<String, dynamic>>> mapDetalles = <int, List<Map<String, dynamic>>>{};
+      for (final Map<String, dynamic> oDet in lstDet) {
+        mapDetalles.putIfAbsent(_toInt(oDet['rpd_idecab']), () => <Map<String, dynamic>>[]).add(_retencionProveedorDetalleDesdeFila(oDet));
+      }
+      return _json(lstCab.map((Map<String, dynamic> o) => _retencionProveedorDesdeFila(o, mapDetalles[_toInt(o['rpc_identi'])] ?? <Map<String, dynamic>>[])).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// Mapea la fila de V_CONTA_ABM_RETPRO (con el proveedor y la compra enlazada resueltos) al JSON de la retención + la lista 'detalles'. 'compraId' es el identificador de la
+  /// factura (RPC_IDECOM = CMC_IDENTI) y los cinco importes de la factura son los de esa compra (no son columnas de RETPROCAB).
+  Map<String, dynamic> _retencionProveedorDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles) {
+    final double dExentas  = _toDouble(o['cmc_exenta']);
+    final double dGravadas = _toDouble(o['cmc_grav10']) + _toDouble(o['cmc_grav05']);
+    final double dIva      = _toDouble(o['cmc_iva010']) + _toDouble(o['cmc_iva005']);
+    final double dRetIva   = _toDouble(o['rpc_retiva']);
+    final double dRetRenta = _toDouble(o['rpc_retren']);
+    return <String, dynamic>{
+      'servidor'                 : o['rpc_servid'],
+      'identificador'            : o['rpc_identi'],
+      'ejercicio'                : o['rpc_anoeje'],
+      'sucursalCodigo'           : (o['rpc_codsuc'] ?? '').toString().trim(),
+      'sucursalNombre'           : (o['rpc_nomsuc'] ?? '').toString(),
+      'sucursalEtiqueta'         : (o['rpc_cnsucu'] ?? '').toString(),
+      'numeroAsiento'            : _toInt(o['rpc_nroasi']),
+      'fecha'                    : _fechaFirebirdADdMmAaaa(o['rpc_fechax']),
+      'proveedorCodigo'          : (o['rpc_codpro'] ?? '').toString().trim(),
+      'proveedorNombre'          : (o['rpc_nompro'] ?? '').toString(),
+      'proveedorEtiqueta'        : (o['rpc_cnprov'] ?? '').toString(),
+      'tipoIdentificacion'       : _tipoIdentificacionTercero((o['pro_codtdi'] ?? '').toString()),
+      'identificacion'           : (o['pro_nroide'] ?? '').toString().trim(),
+      'comprobanteRetencion'     : (o['rpc_comnro'] ?? '').toString().trim(),
+      'timbradoNumero'           : (o['rpc_numtim'] ?? '').toString().trim(),
+      'vigenteDesde'             : _fechaFirebirdADdMmAaaa(o['rpc_timini']),
+      'vigenteHasta'             : _fechaFirebirdADdMmAaaa(o['rpc_timfin']),
+      'factura'                  : (o['rpc_nrodoc'] ?? '').toString().trim(),
+      'compraId'                 : _toInt(o['rpc_idecom']),
+      'fechaFactura'             : _fechaFirebirdADdMmAaaa(o['rpc_feccom']),
+      'exentas'                  : dExentas,
+      'gravadas'                 : dGravadas,
+      'iva'                      : dIva,
+      'total'                    : dExentas + dGravadas + dIva,
+      'valorTransaccionSinIva'   : _toDouble(o['rpc_siniva']),
+      'ivaIncluido'              : _toDouble(o['rpc_ivatra']),
+      'retencionIvaPorcentaje'   : _toInt(o['rpc_poriva']),
+      'importeRetenidoIva'       : dRetIva,
+      'retencionRentaPorcentaje' : _toInt(o['rpc_porren']),
+      'importeRetenidoRenta'     : dRetRenta,
+      'importeTotalRetencion'    : dRetIva + dRetRenta,
+      'comentarios'              : (o['rpc_coment'] ?? '').toString().trim(),
+      'detalles'                 : listDetalles,
+    };
+  }
+
+  /// Mapea la fila de V_CONTA_RETPRODET (con el número, la subcuenta y el nombre de la cuenta resueltos) al JSON del detalle de la retención.
+  Map<String, dynamic> _retencionProveedorDetalleDesdeFila(Map<String, dynamic> o) => <String, dynamic>{
+    'numeroCuenta'    : (o['rpd_numcue'] ?? '').toString().trim(),
+    'numeroSubcuenta' : (o['rpd_numsub'] ?? '').toString().trim(),
+    'nombreCuenta'    : (o['rpd_nomcue'] ?? '').toString(),
+    'debe'            : _toDouble(o['rpd_debexx']),
+    'haber'           : _toDouble(o['rpd_haberx']),
+    'concepto'        : (o['rpd_coment'] ?? '').toString().trim(),
+  };
+
+  /// POST /api/conta/retenciones-proveedores. Body: { identificador, ejercicio, sucursal (SUC_IDENTI), fecha (dd/mm/aaaa), proveedor (PRO_IDENTI), comprobanteRetencion,
+  /// timbrado (TIM_IDENTI de TIMBRADOS_PROP), factura (CMC_IDENTI de COMPRASCAB), valorTransaccionSinIva, ivaIncluido, retencionIvaPorcentaje, importeRetenidoIva,
+  /// retencionRentaPorcentaje, importeRetenidoRenta, importeTotalRetencion, comentarios, detalles: [ { cuenta (CUE_IDENTI), debe, haber, concepto } ] }.
+  /// Los registros de las tablas relacionadas viajan SIEMPRE por su identificador (sucursal, proveedor, timbrado, factura y cuenta de cada fila), nunca por un código ni por un
+  /// número. Los importes de la factura (Fecha Factura, Exentas, Gravadas, I.V.A. y Total) no se guardan: salen de la compra enlazada (RPC_IDECOM). El Valor de la transacción
+  /// sin I.V.A. y el I.V.A. incluido sí se guardan (RPC_SINIVA y RPC_IVATRA): el front los copia de la compra (Exentas + Gravadas y el I.V.A.).
+  /// Validaciones: ejercicio 2020..año actual; fecha real dentro del ejercicio; sucursal, proveedor, timbrado propio y factura existentes (la factura, además, del proveedor y
+  /// del ejercicio de la retención y sin estar enlazada a otra retención); el timbrado activo, que afecte a retenciones (TIM_AFERET = 'T') y vigente en la Fecha de la retención
+  /// (TIM_FECINI <= fecha <= TIM_FECFIN, sin TIM_FECFIN vale el 31/12/2099); Comprobante de Retención N° con la máscara 999-999-9999999 y los grupos en rango (el CHECK de la
+  /// tabla exige sus 15 caracteres); porcentajes 0..100; importes >= 0 y la suma del I.V.A. retenido y de la renta retenida mayor que cero; comentarios hasta 500 y concepto
+  /// hasta 100; al menos una fila de detalle, por fila un solo lado Debe o Haber mayor que cero y la cuenta asentable en el Plan del ejercicio y la sucursal; suma del Debe =
+  /// suma del Haber = Importe total de la retención; no se repite proveedor + timbrado + comprobante en otra retención.
+  /// La retención graba su asiento contable en la misma llamada: primero se crea o se rehace el asiento (SP_CONTA_GRABAR_ASIENTOSCAB y SP_CONTA_GRABAR_ASIENTOSDET con las
+  /// mismas filas del detalle de la retención: cuenta CUE_IDENTI, Debe, Haber y concepto; el comentario del asiento es el de la retención) y después la cabecera con
+  /// SP_CONTA_GRABAR_RETPROCAB, a la que se le pasa el ASC_IDENTI del asiento en RPC_IDEASC (5º parámetro): la retención se enlaza con su asiento por identificador, nunca
+  /// por el número. Los detalles de la retención van con SP_CONTA_GRABAR_RETPRODET en el mismo script con SET BAIL ON. Al modificar se conserva el asiento enlazado (mismo
+  /// ASC_IDENTI y mismo ASC_NUMERO); si el asiento enlazado ya no existe se crea uno nuevo. Devuelve { identificador, numeroAsiento }.
+  Future<Response> _grabarRetencionProveedor(Request req) async {
+
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+    final int iEjercicio     = _toInt(oBody['ejercicio']);
+    if (iIdentificador < 0) return _error(400, 'Identificador inválido');
+    if (iEjercicio < 2020 || iEjercicio > DateTime.now().year) return _error(400, 'Ejercicio inválido');
+
+    final int iSucursal = _toInt(oBody['sucursal']);
+    if (iSucursal <= 0) return _error(400, 'Sucursal es obligatoria');
+
+    // Fecha en formato dd/mm/aaaa y sin desbordes (DateTime.parse normaliza los días fuera de rango).
+    final RegExpMatch? oMatchFecha = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch((oBody['fecha'] as String?)?.trim() ?? '');
+    if (oMatchFecha == null) return _error(400, 'Fecha inválida (dd/mm/aaaa)');
+    final int iDia = int.parse(oMatchFecha.group(1)!);
+    final int iMes = int.parse(oMatchFecha.group(2)!);
+    final int iAno = int.parse(oMatchFecha.group(3)!);
+    final DateTime? fFecha = DateTime.tryParse('${iAno.toString().padLeft(4, '0')}-${iMes.toString().padLeft(2, '0')}-${iDia.toString().padLeft(2, '0')}');
+    if (fFecha == null || fFecha.day != iDia || fFecha.month != iMes || fFecha.year != iAno) return _error(400, 'Fecha inválida (dd/mm/aaaa)');
+
+    // La fecha debe estar dentro del ejercicio: desde el 01/01 del ejercicio hasta hoy (ejercicio actual) o hasta el 31/12 del ejercicio (ejercicio anterior).
+    final DateTime fDesde = DateTime(iEjercicio, 1, 1);
+    final DateTime fHasta = (iEjercicio == DateTime.now().year) ? DateTime.now() : DateTime(iEjercicio, 12, 31);
+    if (fFecha.isBefore(fDesde) || fFecha.isAfter(fHasta)) {
+      return _error(400, 'La fecha debe estar dentro del ejercicio $iEjercicio (entre el 01/01/$iEjercicio y el 31/12/$iEjercicio, o la fecha de hoy si es el ejercicio actual)');
+    }
+
+    final int iProveedor = _toInt(oBody['proveedor']);
+    if (iProveedor <= 0) return _error(400, 'Proveedor es obligatorio');
+
+    // Comprobante de Retención N°: máscara 999-999-9999999 (RETPROCAB exige sus 15 caracteres) y ningún grupo compuesto solamente por ceros.
+    final String sComprobante = (oBody['comprobanteRetencion'] as String?)?.trim() ?? '';
+    if (!RegExp(r'^\d{3}-\d{3}-\d{7}$').hasMatch(sComprobante)) {
+      return _error(400, 'El Comprobante de Retención N° debe tener el formato 999-999-9999999');
+    }
+    if (sComprobante.split('-').any((String s) => RegExp(r'^0+$').hasMatch(s))) {
+      return _error(400, 'El Comprobante de Retención N° tiene un grupo fuera de rango. Los valores válidos son 001-999, 001-999 y 0000001-9999999');
+    }
+
+    final int iTimbradoId = _toInt(oBody['timbrado']);
+    if (iTimbradoId <= 0) return _error(400, 'Timbrado N° es obligatorio');
+
+    final int iFacturaId = _toInt(oBody['factura']);
+    if (iFacturaId <= 0) return _error(400, 'Factura N° es obligatoria');
+
+    // Importes: el I.V.A. y la renta retenidos tienen que ser >= 0 y su suma mayor que cero (CHECK de RETPROCAB); los porcentajes son SMALLINT 0..100.
+    final double dSinIva = _toDouble(oBody['valorTransaccionSinIva']);
+    final double dIvaTra = _toDouble(oBody['ivaIncluido']);
+    final double dRetIva = _toDouble(oBody['importeRetenidoIva']);
+    final double dRetRen = _toDouble(oBody['importeRetenidoRenta']);
+    final int iPorIva    = _toInt(oBody['retencionIvaPorcentaje']);
+    final int iPorRen    = _toInt(oBody['retencionRentaPorcentaje']);
+    for (final double dValor in <double>[dSinIva, dIvaTra, dRetIva, dRetRen]) {
+      if (dValor < 0) return _error(400, 'Los importes no pueden ser negativos');
+    }
+    if (iPorIva < 0 || iPorIva > 100) return _error(400, 'El porcentaje de retención del I.V.A. debe estar entre 0 y 100');
+    if (iPorRen < 0 || iPorRen > 100) return _error(400, 'El porcentaje de retención de renta debe estar entre 0 y 100');
+    if (dRetIva + dRetRen <= 0) {
+      return _error(400, 'Debe ingresar un importe mayor que cero en el Importe retenido del I.V.A. o en el Importe retenido de renta');
+    }
+
+    final String sComentarios = ((oBody['comentarios'] ?? oBody['comentario']) as String?)?.trim() ?? '';
+    if (sComentarios.length > 500) return _error(400, 'Comentarios demasiado largos (máximo 500 caracteres)');
+
+    final List<dynamic> listFilas = (oBody['detalles'] is List) ? (oBody['detalles'] as List<dynamic>) : <dynamic>[];
+    if (listFilas.isEmpty) return _error(400, 'Debes ingresar al menos una fila de detalle');
+
+    // Detalle: los importes se manejan en diezmilésimas (NUMERIC(17,4)) para comparar las sumas sin ruido de punto flotante.
+    final List<Map<String, dynamic>> listDetalles = <Map<String, dynamic>>[];
+    int iTotalDebe  = 0;
+    int iTotalHaber = 0;
+    for (final dynamic oFila in listFilas) {
+      if (oFila is! Map) return _error(400, 'Detalle inválido');
+      final int iCuenta      = _toInt(oFila['cuenta']);
+      final int iDebe        = (_toDouble(oFila['debe'])  * 10000).round();
+      final int iHaber       = (_toDouble(oFila['haber']) * 10000).round();
+      final String sConcepto = (oFila['concepto'] as String?)?.trim() ?? '';
+      if (iCuenta <= 0)              return _error(400, 'Cada fila de detalle debe tener una cuenta');
+      if (iDebe < 0 || iHaber < 0)   return _error(400, 'Los importes no pueden ser negativos');
+      if (iDebe > 0 && iHaber > 0)   return _error(400, 'Cada fila de detalle debe tener importe solo en el Debe o solo en el Haber');
+      if (iDebe == 0 && iHaber == 0) return _error(400, 'Cada fila de detalle debe tener un importe mayor que cero en el Debe o en el Haber');
+      if (sConcepto.length > 100)    return _error(400, 'El concepto de una fila del detalle es demasiado largo (máximo 100 caracteres)');
+      iTotalDebe  += iDebe;
+      iTotalHaber += iHaber;
+      // Cada fila viaja con el identificador de su cuenta en el Plan (CUE_IDENTI), nunca con el número.
+      listDetalles.add(<String, dynamic>{'cuenta': iCuenta, 'debe': iDebe, 'haber': iHaber, 'concepto': sConcepto});
+    }
+    // La grilla del detalle ES el asiento de la retención: la suma del Debe, la del Haber y el Importe total de la retención tienen que ser el mismo número y mayores que cero.
+    final int iTotalRetencion = ((dRetIva + dRetRen) * 10000).round();
+    if (iTotalDebe <= 0 || iTotalDebe != iTotalHaber || iTotalDebe != iTotalRetencion) {
+      return _error(400, 'La suma del Debe y la suma del Haber deben ser iguales al Importe total de la retención y mayores que cero');
+    }
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      // Sucursal por su identificador (SUC_IDENTI).
+      final List<Map<String, dynamic>> lstSuc = await oDb.query(
+        'SELECT 1 FROM SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} AND SUC_IDENTI = $iSucursal',
+      );
+      if (lstSuc.isEmpty) return _error(400, 'La sucursal no existe');
+
+      // Proveedor por su identificador (PRO_IDENTI).
+      final List<Map<String, dynamic>> lstPro = await oDb.query(
+        'SELECT 1 FROM PROVEEDORES WHERE PRO_SERVID = ${Config.servidorNro} AND PRO_IDENTI = $iProveedor',
+      );
+      if (lstPro.isEmpty) return _error(400, 'El proveedor no existe');
+
+      // Timbrado PROPIO por su identificador (TIM_IDENTI): debe existir, estar activo, AFECTAR A RETENCIONES (TIM_AFERET = 'T'; TIM_AFERET es D_BOOLEAN y se lee como
+      // 'T'/'F') y estar VIGENTE en la Fecha de la retención (TIM_FECINI <= fecha <= TIM_FECFIN; sin TIM_FECFIN la vigencia vale hasta el 31/12/2099). Sin TIM_FECINI no se
+      // puede comprobar.
+      final List<Map<String, dynamic>> lstTim = await oDb.query(
+        'SELECT TIM_IDENTI, TRIM(TIM_NUMERO) AS TIM_NUMERO, TIM_FECINI, TIM_FECFIN, TIM_AFERET FROM TIMBRADOS_PROP '
+        "WHERE TIM_SERVID = ${Config.servidorNro} AND TIM_IDENTI = $iTimbradoId AND TIM_ESTADO = 'A'",
+      );
+      if (lstTim.isEmpty) return _error(400, 'El Timbrado N° no existe');
+      final String sNumeroTimbrado = (lstTim.first['tim_numero'] ?? '').toString().trim();
+      if ((lstTim.first['tim_aferet'] ?? 'F').toString() != 'T') {
+        return _error(400, 'El Timbrado N° $sNumeroTimbrado no afecta a las Retenciones');
+      }
+      final DateTime? fTimbradoIni = _fechaDdMmAaaaADateTime(_fechaFirebirdADdMmAaaa(lstTim.first['tim_fecini']));
+      final DateTime fTimbradoFin  = _fechaDdMmAaaaADateTime(_fechaFirebirdADdMmAaaa(lstTim.first['tim_fecfin'])) ?? DateTime(2099, 12, 31);
+      if (fTimbradoIni == null || fFecha.isBefore(fTimbradoIni) || fFecha.isAfter(fTimbradoFin)) {
+        return _error(400, 'El Timbrado N° $sNumeroTimbrado no está vigente en la Fecha de la retención');
+      }
+
+      // Factura N°: la compra enlazada (CMC_IDENTI) tiene que existir, ser del proveedor elegido y del ejercicio de la retención.
+      final List<Map<String, dynamic>> lstCom = await oDb.query(
+        'SELECT CMC_IDENTI, CMC_IDEPRO, CMC_ANOEJE, TRIM(CMC_NRODOC) AS CMC_NRODOC FROM COMPRASCAB '
+        'WHERE CMC_SERVID = ${Config.servidorNro} AND CMC_IDENTI = $iFacturaId',
+      );
+      if (lstCom.isEmpty) return _error(400, 'La Factura N° no existe');
+      if (_toInt(lstCom.first['cmc_idepro']) != iProveedor) return _error(400, 'La Factura N° no es del proveedor elegido');
+      if (_toInt(lstCom.first['cmc_anoeje']) != iEjercicio) return _error(400, 'La Factura N° no es del ejercicio de la retención');
+
+      // RETPROCAB tiene clave única de proveedor + timbrado + número de comprobante (UQ_RETPROCAB): no se repite en otra retención.
+      final List<Map<String, dynamic>> lstDup = await oDb.query(
+        'SELECT RPC_IDENTI FROM RETPROCAB WHERE RPC_SERVID = ${Config.servidorNro} AND RPC_IDEPRO = $iProveedor AND RPC_IDETIM = $iTimbradoId '
+        'AND TRIM(RPC_COMNRO) = ${FirebirdService.escape(sComprobante)} AND RPC_IDENTI <> $iIdentificador',
+      );
+      if (lstDup.isNotEmpty) return _error(400, 'Ya existe una retención con ese proveedor, timbrado y comprobante');
+
+      // La compra es la factura de UNA sola retención (RPC_IDECOM = CMC_IDENTI): una factura ya enlazada a otra retención no se repite.
+      final List<Map<String, dynamic>> lstFacturaUsada = await oDb.query(
+        'SELECT RPC_IDENTI FROM RETPROCAB WHERE RPC_SERVID = ${Config.servidorNro} AND RPC_IDECOM = $iFacturaId AND RPC_IDENTI <> $iIdentificador',
+      );
+      if (lstFacturaUsada.isNotEmpty) return _error(400, 'La Factura N° ya está enlazada a otra retención');
+
+      // Cada cuenta del detalle debe ser asentable en el Plan del mismo servidor + ejercicio + sucursal: la cuenta viaja por su identificador (CUE_IDENTI), como en Asientos.
+      final Set<int> setCuentas = listDetalles.map((Map<String, dynamic> o) => o['cuenta'] as int).toSet();
+      final List<Map<String, dynamic>> lstPlan = await oDb.query(
+        'SELECT CUE_IDENTI FROM CUENTAS '
+        "WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal AND CUE_ASENTA = 'T' "
+        'AND CUE_IDENTI IN (${setCuentas.join(', ')})',
+      );
+      final Set<int> setCuentasPlan = lstPlan.map((Map<String, dynamic> o) => _toInt(o['cue_identi'])).toSet();
+      for (int i = 0; i < listDetalles.length; i++) {
+        if (!setCuentasPlan.contains(listDetalles[i]['cuenta'] as int)) {
+          return _error(400, 'Fila ${i + 1}: la cuenta no existe o no es asentable en el Plan de este ejercicio y sucursal');
+        }
+      }
+
+      // Al modificar: la retención debe existir y se conserva el asiento enlazado (RPC_IDEASC = ASC_IDENTI, nunca el número del asiento).
+      int iAsientoId     = 0;
+      int iNumeroAsiento = 0;
+      if (iIdentificador > 0) {
+        final List<Map<String, dynamic>> lstCab = await oDb.query(
+          'SELECT RPC_IDEASC FROM RETPROCAB WHERE RPC_SERVID = ${Config.servidorNro} AND RPC_IDENTI = $iIdentificador',
+        );
+        if (lstCab.isEmpty) return _error(400, 'La retención no existe');
+        final int iAsientoActual = _toInt(lstCab.first['rpc_ideasc']);
+        if (iAsientoActual > 0) {
+          final List<Map<String, dynamic>> lstAsi = await oDb.query(
+            'SELECT ASC_IDENTI, ASC_NUMERO FROM ASIENTOSCAB WHERE ASC_SERVID = ${Config.servidorNro} AND ASC_IDENTI = $iAsientoActual',
+          );
+          if (lstAsi.isNotEmpty) {
+            iAsientoId     = _toInt(lstAsi.first['asc_identi']);
+            iNumeroAsiento = _toInt(lstAsi.first['asc_numero']);
+          }
+        }
+      }
+
+      // El asiento de la retención (cabecera y filas) y la retención (cabecera y filas) se graban en UN solo script con SET BAIL ON y un EXECUTE BLOCK: todo corre en la
+      // misma transacción, así que si cualquier paso falla (por ejemplo una cuenta repetida en el detalle) no queda nada grabado a medias. El asiento va primero porque
+      // RETPROCAB.RPC_IDEASC guarda su ASC_IDENTI: al crear se pasa ASC_NUMERO = 0 y el trigger de ASIENTOSCAB asigna el número; al modificar se conservan ASC_IDENTI y
+      // ASC_NUMERO y se rehacen las filas de los dos. Si el asiento enlazado ya no existe (iAsientoId = 0) se crea uno nuevo.
+      final String sFechaSql  = _fechaCastSql('${iDia.toString().padLeft(2, '0')}/${iMes.toString().padLeft(2, '0')}/$iAno');
+      final String sComentSql = FirebirdService.escape(sComentarios);
+      final StringBuffer oScript = StringBuffer('SET BAIL ON;\nSET TERM ^ ;\n');
+      oScript.write('EXECUTE BLOCK\nAS\n  DECLARE VARIABLE ID_ASIENTO INTEGER;\n  DECLARE VARIABLE ID_RETENCION INTEGER;\nBEGIN\n');
+      oScript.write(
+        '  EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSCAB('
+        '${Config.servidorNro}, $iAsientoId, $iEjercicio, $iSucursal, $sFechaSql, $iNumeroAsiento, $sComentSql) RETURNING_VALUES ID_ASIENTO;\n',
+      );
+      // Cabecera: SP_CONTA_GRABAR_RETPROCAB con sus 17 parámetros en el orden de las columnas de RETPROCAB. RPC_IDEASC (5º parámetro) es el ASC_IDENTI del asiento recién
+      // grabado (:ID_ASIENTO); RPC_IDECOM es la compra enlazada (CMC_IDENTI = la factura), RPC_IDETIM el timbrado propio (TIM_IDENTI) y RPC_IDEPRO el proveedor.
+      oScript.write(
+        '  EXECUTE PROCEDURE SP_CONTA_GRABAR_RETPROCAB('
+        '${Config.servidorNro}, $iIdentificador, $iEjercicio, $iSucursal, :ID_ASIENTO, $sFechaSql, '
+        '$iProveedor, ${FirebirdService.escape(sComprobante)}, $iTimbradoId, $iFacturaId, '
+        '${dSinIva.toStringAsFixed(4)}, ${dIvaTra.toStringAsFixed(4)}, $iPorIva, ${dRetIva.toStringAsFixed(4)}, $iPorRen, ${dRetRen.toStringAsFixed(4)}, '
+        '$sComentSql) RETURNING_VALUES ID_RETENCION;\n',
+      );
+      // Detalles del asiento y de la retención: se borran los previos de los dos y se insertan todas las filas nuevas (las del asiento son las mismas de la retención:
+      // cuenta, Debe, Haber y concepto). SP_CONTA_GRABAR_ASIENTOSDET y SP_CONTA_GRABAR_RETPRODET no devuelven valor.
+      oScript.write('  DELETE FROM ASIENTOSDET WHERE ASI_SERVID = ${Config.servidorNro} AND ASI_IDECAB = :ID_ASIENTO;\n');
+      oScript.write('  DELETE FROM RETPRODET WHERE RPD_SERVID = ${Config.servidorNro} AND RPD_IDECAB = :ID_RETENCION;\n');
+      for (final Map<String, dynamic> oDet in listDetalles) {
+        final String sDebe  = ((oDet['debe']  as int) / 10000).toStringAsFixed(4);
+        final String sHaber = ((oDet['haber'] as int) / 10000).toStringAsFixed(4);
+        oScript.write(
+          '  EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSDET(${Config.servidorNro}, 0, :ID_ASIENTO, ${oDet['cuenta']}, $sDebe, $sHaber, '
+          '${FirebirdService.escape(oDet['concepto'] as String)});\n',
+        );
+      }
+      for (final Map<String, dynamic> oDet in listDetalles) {
+        final String sDebe  = ((oDet['debe']  as int) / 10000).toStringAsFixed(4);
+        final String sHaber = ((oDet['haber'] as int) / 10000).toStringAsFixed(4);
+        oScript.write(
+          '  EXECUTE PROCEDURE SP_CONTA_GRABAR_RETPRODET(${Config.servidorNro}, 0, :ID_RETENCION, ${oDet['cuenta']}, $sDebe, $sHaber, '
+          '${FirebirdService.escape(oDet['concepto'] as String)});\n',
+        );
+      }
+      oScript.write('END^\nSET TERM ; ^\n');
+      await oDb.execute(oScript.toString());
+
+      // La retención recién grabada (por su identificador al modificar, o por proveedor + timbrado + comprobante al crear) y el número de su asiento: el enlace es siempre
+      // RETPROCAB.RPC_IDEASC = ASIENTOSCAB.ASC_IDENTI y el número sale de ASIENTOSCAB.ASC_NUMERO (lo mismo que expone V_CONTA_ABM_RETPRO.RPC_NROASI).
+      final List<Map<String, dynamic>> lstGrabada = await oDb.query(
+        'SELECT FIRST 1 R.RPC_IDENTI, A.ASC_NUMERO FROM RETPROCAB R '
+        'LEFT JOIN ASIENTOSCAB A ON A.ASC_SERVID = R.RPC_SERVID AND A.ASC_IDENTI = R.RPC_IDEASC '
+        'WHERE R.RPC_SERVID = ${Config.servidorNro} AND '
+        '${(iIdentificador > 0) ? 'R.RPC_IDENTI = $iIdentificador' : 'R.RPC_IDEPRO = $iProveedor AND R.RPC_IDETIM = $iTimbradoId AND TRIM(R.RPC_COMNRO) = ${FirebirdService.escape(sComprobante)}'} '
+        'ORDER BY R.RPC_IDENTI DESC',
+      );
+      if (lstGrabada.isEmpty) return _error(500, 'No se pudo recuperar la retención recién grabada');
+      final int iIdRetencion = _toInt(lstGrabada.first['rpc_identi']);
+      iNumeroAsiento = _toInt(lstGrabada.first['asc_numero']);
+      return _json(<String, dynamic>{'identificador': iIdRetencion, 'numeroAsiento': iNumeroAsiento});
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('UQ_RETPRODET')) return _error(400, 'La misma cuenta no puede repetirse en dos filas del detalle');
+      if (sMsg.contains('CHK_RETPRODET')) return _error(400, 'Cada fila de detalle debe tener importe solo en el Debe o solo en el Haber');
+      if (sMsg.contains('UQ_RETPROCAB')) return _error(400, 'Ya existe una retención con ese proveedor, timbrado y comprobante');
+      if (sMsg.contains('CHK_RETPROCAB2')) return _error(400, 'Debe ingresar un importe mayor que cero en el Importe retenido del I.V.A. o en el Importe retenido de renta');
+      if (sMsg.contains('CHK_RETPROCAB')) return _error(400, 'El Comprobante de Retención N° debe tener el formato 999-999-9999999');
+      if (sMsg.contains('FOREIGN KEY')) return _error(400, 'La sucursal, el proveedor, el timbrado, la factura o una cuenta del detalle no existe');
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// DELETE /api/conta/retenciones-proveedores/<servid>/<identi>. Borra el asiento de la retención (ASIENTOSDET y ASIENTOSCAB, si RPC_IDEASC apunta a uno), los detalles
+  /// (RETPRODET) y la cabecera (RETPROCAB), todo en un solo script con SET BAIL ON. RETPROCAB.RPC_IDEASC no tiene FK: el asiento se borra a mano, igual que el de una
+  /// compra, una venta o una retención a clientes.
+  Future<Response> _borrarRetencionProveedor(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      // El asiento de la retención viaja por su identificador (RPC_IDEASC = ASC_IDENTI).
+      final List<Map<String, dynamic>> lstCab = await oDb.query(
+        'SELECT RPC_IDEASC FROM RETPROCAB WHERE RPC_SERVID = $iServidor AND RPC_IDENTI = $iIdenti',
+      );
+      final int iAsientoId = (lstCab.isEmpty) ? 0 : _toInt(lstCab.first['rpc_ideasc']);
+      final StringBuffer oScript = StringBuffer('SET BAIL ON;\n');
+      if (iAsientoId > 0) {
+        oScript.write('DELETE FROM ASIENTOSDET WHERE ASI_SERVID = $iServidor AND ASI_IDECAB = $iAsientoId;\n');
+        oScript.write('DELETE FROM ASIENTOSCAB WHERE ASC_SERVID = $iServidor AND ASC_IDENTI = $iAsientoId;\n');
+      }
+      oScript.write('DELETE FROM RETPRODET WHERE RPD_SERVID = $iServidor AND RPD_IDECAB = $iIdenti;\n');
+      oScript.write('DELETE FROM RETPROCAB WHERE RPC_SERVID = $iServidor AND RPC_IDENTI = $iIdenti');
+      await oDb.execute(oScript.toString());
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('FOREIGN KEY')) return _error(400, 'La retención está en uso y no se puede eliminar');
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  // ── COBRANZAS (Cabecera + Detalle) ────────────────────────────────────
+
+  /// GET /api/conta/cobranzas. Lista las cobranzas (V_CONTA_ABM_COBRANZAS) con la sucursal, la factura cobrada (CBC_IDEFAC → V_CONTA_ABM_VENTAS: número, fecha, ejercicio y
+  /// cliente), el cliente de esa venta con su tipo de identificación e identificación (V_CONTA_ABM_CLIENTES: CLI_CODTDI y CLI_NROIDE), el número del asiento (CBC_NROASI) y
+  /// la lista 'detalles' (V_CONTA_COBRANZASDET). El ejercicio es el de la COBRANZA (ASIENTOSCAB.ASC_ANOEJE a través de CBC_IDEASC, con el de la venta enlazada como respaldo si
+  /// la cobranza no tiene asiento) y el cliente NO es columna de COBRANZASCAB: sale siempre de la venta enlazada. La factura cobrada puede ser de cualquier ejercicio.
+  Future<Response> _listarCobranzas(Request req) async {
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      final List<Map<String, dynamic>> lstCab = await oDb.query(
+        'SELECT C.CBC_SERVID, C.CBC_IDENTI, C.CBC_IDESUC, C.CBC_CODSUC, C.CBC_NOMSUC, C.CBC_CNSUCU, '
+          'C.CBC_IDEASC, C.CBC_NROASI, C.CBC_IDEFAC, C.CBC_FECFAC, C.CBC_NROFAC, C.CBC_CODCLI, C.CBC_NOMCLI, C.CBC_CNCLIE, '
+          'C.CBC_FECHAX, C.CBC_RECIBO, C.CBC_MONTOX, CAST(C.CBC_COMENT AS VARCHAR(500)) AS CBC_COMENT, '
+          'COALESCE(A.ASC_ANOEJE, V.VTC_ANOEJE) AS CBC_ANOCOB, CL.CLI_CODTDI, CL.CLI_NROIDE '
+        'FROM V_CONTA_ABM_COBRANZAS C '
+          'LEFT JOIN ASIENTOSCAB A ON A.ASC_SERVID = C.CBC_SERVID AND A.ASC_IDENTI = C.CBC_IDEASC '
+          'LEFT JOIN V_CONTA_ABM_VENTAS V ON V.VTC_SERVID = C.CBC_SERVID AND V.VTC_IDENTI = C.CBC_IDEFAC '
+          'LEFT JOIN V_CONTA_ABM_CLIENTES CL ON CL.CLI_SERVID = C.CBC_SERVID AND CL.CLI_IDENTI = V.VTC_IDECLI '
+        'WHERE C.CBC_SERVID = ${Config.servidorNro} ORDER BY COALESCE(A.ASC_ANOEJE, V.VTC_ANOEJE) DESC, C.CBC_FECHAX DESC, C.CBC_IDENTI DESC',
+      );
+      final List<Map<String, dynamic>> lstDet = await oDb.query(
+        'SELECT D.COB_IDECAB, D.COB_NUMCUE, D.COB_NUMSUB, D.COB_NOMCUE, D.COB_DEBEXX, D.COB_HABERX, CAST(D.COB_COMENT AS VARCHAR(500)) AS COB_COMENT '
+        'FROM V_CONTA_COBRANZASDET D WHERE D.COB_SERVID = ${Config.servidorNro} ORDER BY D.COB_IDECAB, D.COB_IDENTI',
+      );
+      final Map<int, List<Map<String, dynamic>>> mapDetalles = <int, List<Map<String, dynamic>>>{};
+      for (final Map<String, dynamic> oDet in lstDet) {
+        mapDetalles.putIfAbsent(_toInt(oDet['cob_idecab']), () => <Map<String, dynamic>>[]).add(_cobranzaDetalleDesdeFila(oDet));
+      }
+      return _json(lstCab.map((Map<String, dynamic> o) => _cobranzaDesdeFila(o, mapDetalles[_toInt(o['cbc_identi'])] ?? <Map<String, dynamic>>[])).toList());
+    } on FirebirdException catch (oError) {
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// Mapea la fila de V_CONTA_ABM_COBRANZAS (con el cliente de la venta y su tipo de identificación resueltos) al JSON de la cobranza + la lista 'detalles'. 'ventaId' es el
+  /// identificador de la factura cobrada (CBC_IDEFAC = VTC_IDENTI) y el cliente sale de esa venta; el 'ejercicio' es el de la COBRANZA (CBC_ANOCOB = ASIENTOSCAB.ASC_ANOEJE,
+  /// con el VTC_ANOEJE de la venta como respaldo), porque la factura cobrada puede ser de un ejercicio anterior.
+  Map<String, dynamic> _cobranzaDesdeFila(Map<String, dynamic> o, List<Map<String, dynamic>> listDetalles) {
+    return <String, dynamic>{
+      'servidor'           : o['cbc_servid'],
+      'identificador'      : o['cbc_identi'],
+      'ejercicio'          : o['cbc_anocob'],
+      'sucursalCodigo'     : (o['cbc_codsuc'] ?? '').toString().trim(),
+      'sucursalNombre'     : (o['cbc_nomsuc'] ?? '').toString(),
+      'sucursalEtiqueta'   : (o['cbc_cnsucu'] ?? '').toString(),
+      'numeroAsiento'      : _toInt(o['cbc_nroasi']),
+      'fecha'              : _fechaFirebirdADdMmAaaa(o['cbc_fechax']),
+      'recibo'             : (o['cbc_recibo'] ?? '').toString().trim(),
+      'monto'              : _toDouble(o['cbc_montox']),
+      'clienteCodigo'      : (o['cbc_codcli'] ?? '').toString().trim(),
+      'clienteNombre'      : (o['cbc_nomcli'] ?? '').toString(),
+      'clienteEtiqueta'    : (o['cbc_cnclie'] ?? '').toString(),
+      'tipoIdentificacion' : _tipoIdentificacionTercero((o['cli_codtdi'] ?? '').toString()),
+      'identificacion'     : (o['cli_nroide'] ?? '').toString().trim(),
+      'factura'            : (o['cbc_nrofac'] ?? '').toString().trim(),
+      'ventaId'            : _toInt(o['cbc_idefac']),
+      'fechaFactura'       : _fechaFirebirdADdMmAaaa(o['cbc_fecfac']),
+      'comentarios'        : (o['cbc_coment'] ?? '').toString().trim(),
+      'detalles'           : listDetalles,
+    };
+  }
+
+  /// Mapea la fila de V_CONTA_COBRANZASDET (con el número, la subcuenta y el nombre de la cuenta resueltos) al JSON del detalle de la cobranza.
+  Map<String, dynamic> _cobranzaDetalleDesdeFila(Map<String, dynamic> o) => <String, dynamic>{
+    'numeroCuenta'    : (o['cob_numcue'] ?? '').toString().trim(),
+    'numeroSubcuenta' : (o['cob_numsub'] ?? '').toString().trim(),
+    'nombreCuenta'    : (o['cob_nomcue'] ?? '').toString(),
+    'debe'            : _toDouble(o['cob_debexx']),
+    'haber'           : _toDouble(o['cob_haberx']),
+    'concepto'        : (o['cob_coment'] ?? '').toString().trim(),
+  };
+
+  /// POST /api/conta/cobranzas. Body: { identificador, ejercicio, sucursal (SUC_IDENTI), fecha (dd/mm/aaaa), cliente (CLI_IDENTI), recibo, factura (VTC_IDENTI), monto,
+  /// comentarios, detalles: [ { cuenta (CUE_IDENTI), debe, haber, concepto } ] }.
+  /// Los registros de las tablas relacionadas viajan SIEMPRE por su identificador (sucursal, cliente, factura y cuenta de cada fila), nunca por un código ni por un número.
+  /// Validaciones: ejercicio 2020..año actual (es el ejercicio de la COBRANZA: el de su asiento y el de las cuentas del detalle); fecha real dentro del ejercicio; sucursal y
+  /// cliente existentes; la factura es una venta del cliente (de cualquier ejercicio: la factura puede ser de un ejercicio anterior, pero su Fecha no puede ser posterior a la
+  /// Fecha de la cobranza); Recibo N° no vacío (CHK_COBRANZASCAB), de hasta 15 caracteres y único en la sucursal (UQ_COBRANZASCAB); Monto cobrado mayor que cero
+  /// (CHK_COBRANZASCAB1);
+  /// comentarios hasta 500 y concepto hasta 100; al menos una fila de detalle, por fila un solo lado Debe o Haber mayor que cero y la cuenta asentable en el Plan del
+  /// ejercicio y la sucursal; suma del Debe = suma del Haber = Monto cobrado.
+  /// La cobranza graba su asiento contable en la misma llamada: primero se crea o se rehace el asiento (SP_CONTA_GRABAR_ASIENTOSCAB y SP_CONTA_GRABAR_ASIENTOSDET con las
+  /// mismas filas del detalle de la cobranza: cuenta CUE_IDENTI, Debe, Haber y concepto; el comentario del asiento es el de la cobranza) y después la cabecera con
+  /// SP_CONTA_GRABAR_COBRANZASCAB, a la que se le pasa el ASC_IDENTI del asiento en CBC_IDEASC (4º parámetro): la cobranza se enlaza con su asiento por identificador,
+  /// nunca por el número. Los detalles van con SP_CONTA_GRABAR_COBRANZASDET en el mismo script con SET BAIL ON. Al modificar se conserva el asiento enlazado (mismo
+  /// ASC_IDENTI y mismo ASC_NUMERO); si el asiento enlazado ya no existe se crea uno nuevo. Devuelve { identificador, numeroAsiento }.
+  Future<Response> _grabarCobranza(Request req) async {
+
+    final Map<String, dynamic> oBody;
+    try { oBody = jsonDecode(await req.readAsString()) as Map<String, dynamic>; }
+    catch (_) { return _error(400, 'JSON inválido'); }
+
+    final int iIdentificador = _toInt(oBody['identificador']);
+    final int iEjercicio     = _toInt(oBody['ejercicio']);
+    if (iIdentificador < 0) return _error(400, 'Identificador inválido');
+    if (iEjercicio < 2020 || iEjercicio > DateTime.now().year) return _error(400, 'Ejercicio inválido');
+
+    final int iSucursal = _toInt(oBody['sucursal']);
+    if (iSucursal <= 0) return _error(400, 'Sucursal es obligatoria');
+
+    // Fecha en formato dd/mm/aaaa y sin desbordes (DateTime.parse normaliza los días fuera de rango).
+    final RegExpMatch? oMatchFecha = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch((oBody['fecha'] as String?)?.trim() ?? '');
+    if (oMatchFecha == null) return _error(400, 'Fecha inválida (dd/mm/aaaa)');
+    final int iDia = int.parse(oMatchFecha.group(1)!);
+    final int iMes = int.parse(oMatchFecha.group(2)!);
+    final int iAno = int.parse(oMatchFecha.group(3)!);
+    final DateTime? fFecha = DateTime.tryParse('${iAno.toString().padLeft(4, '0')}-${iMes.toString().padLeft(2, '0')}-${iDia.toString().padLeft(2, '0')}');
+    if (fFecha == null || fFecha.day != iDia || fFecha.month != iMes || fFecha.year != iAno) return _error(400, 'Fecha inválida (dd/mm/aaaa)');
+
+    // La fecha debe estar dentro del ejercicio: desde el 01/01 del ejercicio hasta hoy (ejercicio actual) o hasta el 31/12 del ejercicio (ejercicio anterior).
+    final DateTime fDesde = DateTime(iEjercicio, 1, 1);
+    final DateTime fHasta = (iEjercicio == DateTime.now().year) ? DateTime.now() : DateTime(iEjercicio, 12, 31);
+    if (fFecha.isBefore(fDesde) || fFecha.isAfter(fHasta)) {
+      return _error(400, 'La fecha debe estar dentro del ejercicio $iEjercicio (entre el 01/01/$iEjercicio y el 31/12/$iEjercicio, o la fecha de hoy si es el ejercicio actual)');
+    }
+
+    final int iCliente = _toInt(oBody['cliente']);
+    if (iCliente <= 0) return _error(400, 'Cliente es obligatorio');
+
+    // Recibo N°: texto libre de hasta 15 caracteres (D_NOMBRE_015), no vacío (CHK_COBRANZASCAB) y único por sucursal (UQ_COBRANZASCAB).
+    final String sRecibo = (oBody['recibo'] as String?)?.trim() ?? '';
+    if (sRecibo.isEmpty) return _error(400, 'El Recibo N° es obligatorio');
+    if (sRecibo.length > 15) return _error(400, 'El Recibo N° no puede tener más de 15 caracteres');
+
+    final int iFacturaId = _toInt(oBody['factura']);
+    if (iFacturaId <= 0) return _error(400, 'Factura N° es obligatoria');
+
+    // Monto cobrado: COBRANZASCAB exige CBC_MONTOX > 0 (CHK_COBRANZASCAB1).
+    final double dMonto = _toDouble(oBody['monto']);
+    if (dMonto <= 0) return _error(400, 'El Monto cobrado debe ser mayor que cero');
+
+    final String sComentarios = ((oBody['comentarios'] ?? oBody['comentario']) as String?)?.trim() ?? '';
+    if (sComentarios.length > 500) return _error(400, 'Comentarios demasiado largos (máximo 500 caracteres)');
+
+    final List<dynamic> listFilas = (oBody['detalles'] is List) ? (oBody['detalles'] as List<dynamic>) : <dynamic>[];
+    if (listFilas.isEmpty) return _error(400, 'Debes ingresar al menos una fila de detalle');
+
+    // Detalle: los importes se manejan en diezmilésimas (NUMERIC(17,4)) para comparar las sumas sin ruido de punto flotante.
+    final List<Map<String, dynamic>> listDetalles = <Map<String, dynamic>>[];
+    int iTotalDebe  = 0;
+    int iTotalHaber = 0;
+    for (final dynamic oFila in listFilas) {
+      if (oFila is! Map) return _error(400, 'Detalle inválido');
+      final int iCuenta      = _toInt(oFila['cuenta']);
+      final int iDebe        = (_toDouble(oFila['debe'])  * 10000).round();
+      final int iHaber       = (_toDouble(oFila['haber']) * 10000).round();
+      final String sConcepto = (oFila['concepto'] as String?)?.trim() ?? '';
+      if (iCuenta <= 0)              return _error(400, 'Cada fila de detalle debe tener una cuenta');
+      if (iDebe < 0 || iHaber < 0)   return _error(400, 'Los importes no pueden ser negativos');
+      if (iDebe > 0 && iHaber > 0)   return _error(400, 'Cada fila de detalle debe tener importe solo en el Debe o solo en el Haber');
+      if (iDebe == 0 && iHaber == 0) return _error(400, 'Cada fila de detalle debe tener un importe mayor que cero en el Debe o en el Haber');
+      if (sConcepto.length > 100)    return _error(400, 'El concepto de una fila del detalle es demasiado largo (máximo 100 caracteres)');
+      iTotalDebe  += iDebe;
+      iTotalHaber += iHaber;
+      // Cada fila viaja con el identificador de su cuenta en el Plan (CUE_IDENTI), nunca con el número.
+      listDetalles.add(<String, dynamic>{'cuenta': iCuenta, 'debe': iDebe, 'haber': iHaber, 'concepto': sConcepto});
+    }
+    // La grilla del detalle ES el asiento de la cobranza: la suma del Debe, la del Haber y el Monto cobrado tienen que ser el mismo número y mayores que cero.
+    final int iTotalMonto = (dMonto * 10000).round();
+    if (iTotalDebe <= 0 || iTotalDebe != iTotalHaber || iTotalDebe != iTotalMonto) {
+      return _error(400, 'La suma del Debe y la suma del Haber deben ser iguales al Monto cobrado y mayores que cero');
+    }
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      // Sucursal por su identificador (SUC_IDENTI).
+      final List<Map<String, dynamic>> lstSuc = await oDb.query(
+        'SELECT 1 FROM SUCURSALES WHERE SUC_SERVID = ${Config.servidorNro} AND SUC_IDENTI = $iSucursal',
+      );
+      if (lstSuc.isEmpty) return _error(400, 'La sucursal no existe');
+
+      // Cliente por su identificador (CLI_IDENTI).
+      final List<Map<String, dynamic>> lstCli = await oDb.query(
+        'SELECT 1 FROM CLIENTES WHERE CLI_SERVID = ${Config.servidorNro} AND CLI_IDENTI = $iCliente',
+      );
+      if (lstCli.isEmpty) return _error(400, 'El cliente no existe');
+
+      // Factura N°: la venta enlazada (VTC_IDENTI) tiene que existir, ser del cliente elegido y no ser posterior a la Fecha de la cobranza. La factura puede ser de cualquier
+      // ejercicio (el ejercicio del body es el de la cobranza, no el de la venta): solo se compara la Fecha.
+      final List<Map<String, dynamic>> lstVen = await oDb.query(
+        'SELECT VTC_IDENTI, VTC_IDECLI, VTC_ANOEJE, VTC_FECHAX FROM VENTASCAB WHERE VTC_SERVID = ${Config.servidorNro} AND VTC_IDENTI = $iFacturaId',
+      );
+      if (lstVen.isEmpty) return _error(400, 'La Factura N° no existe');
+      if (_toInt(lstVen.first['vtc_idecli']) != iCliente) return _error(400, 'La Factura N° no es del cliente elegido');
+      final String sFechaFactura = _fechaFirebirdADdMmAaaa(lstVen.first['vtc_fechax']);
+      final DateTime? fFechaFactura = _fechaDdMmAaaaADateTime(sFechaFactura);
+      if (fFechaFactura != null && fFecha.isBefore(fFechaFactura)) {
+        return _error(400, 'La Fecha de la cobranza no puede ser anterior a la Fecha de la Factura N° ($sFechaFactura)');
+      }
+
+      // COBRANZASCAB tiene clave única de sucursal + recibo (UQ_COBRANZASCAB): no se repite en otra cobranza.
+      final List<Map<String, dynamic>> lstDup = await oDb.query(
+        'SELECT CBC_IDENTI FROM COBRANZASCAB WHERE CBC_SERVID = ${Config.servidorNro} AND CBC_IDESUC = $iSucursal '
+        'AND TRIM(CBC_RECIBO) = ${FirebirdService.escape(sRecibo)} AND CBC_IDENTI <> $iIdentificador',
+      );
+      if (lstDup.isNotEmpty) return _error(400, 'Ya existe una cobranza con ese Recibo N° en esta sucursal');
+
+      // Cada cuenta del detalle debe ser asentable en el Plan del mismo servidor + ejercicio + sucursal: la cuenta viaja por su identificador (CUE_IDENTI), como en Asientos.
+      final Set<int> setCuentas = listDetalles.map((Map<String, dynamic> o) => o['cuenta'] as int).toSet();
+      final List<Map<String, dynamic>> lstPlan = await oDb.query(
+        'SELECT CUE_IDENTI FROM CUENTAS '
+        "WHERE CUE_SERVID = ${Config.servidorNro} AND CUE_ANOEJE = $iEjercicio AND CUE_IDESUC = $iSucursal AND CUE_ASENTA = 'T' "
+        'AND CUE_IDENTI IN (${setCuentas.join(', ')})',
+      );
+      final Set<int> setCuentasPlan = lstPlan.map((Map<String, dynamic> o) => _toInt(o['cue_identi'])).toSet();
+      for (int i = 0; i < listDetalles.length; i++) {
+        if (!setCuentasPlan.contains(listDetalles[i]['cuenta'] as int)) {
+          return _error(400, 'Fila ${i + 1}: la cuenta no existe o no es asentable en el Plan de este ejercicio y sucursal');
+        }
+      }
+
+      // Al modificar: la cobranza debe existir y se conserva el asiento enlazado (CBC_IDEASC = ASC_IDENTI, nunca el número del asiento).
+      int iAsientoId     = 0;
+      int iNumeroAsiento = 0;
+      if (iIdentificador > 0) {
+        final List<Map<String, dynamic>> lstCab = await oDb.query(
+          'SELECT CBC_IDEASC FROM COBRANZASCAB WHERE CBC_SERVID = ${Config.servidorNro} AND CBC_IDENTI = $iIdentificador',
+        );
+        if (lstCab.isEmpty) return _error(400, 'La cobranza no existe');
+        final int iAsientoActual = _toInt(lstCab.first['cbc_ideasc']);
+        if (iAsientoActual > 0) {
+          final List<Map<String, dynamic>> lstAsi = await oDb.query(
+            'SELECT ASC_IDENTI, ASC_NUMERO FROM ASIENTOSCAB WHERE ASC_SERVID = ${Config.servidorNro} AND ASC_IDENTI = $iAsientoActual',
+          );
+          if (lstAsi.isNotEmpty) {
+            iAsientoId     = _toInt(lstAsi.first['asc_identi']);
+            iNumeroAsiento = _toInt(lstAsi.first['asc_numero']);
+          }
+        }
+      }
+
+      // El asiento de la cobranza (cabecera y filas) y la cobranza (cabecera y filas) se graban en UN solo script con SET BAIL ON y un EXECUTE BLOCK: todo corre en la
+      // misma transacción, así que si cualquier paso falla (por ejemplo una cuenta repetida en el detalle) no queda nada grabado a medias. El asiento va primero porque
+      // COBRANZASCAB.CBC_IDEASC guarda su ASC_IDENTI: al crear se pasa ASC_NUMERO = 0 y el trigger de ASIENTOSCAB asigna el número; al modificar se conservan ASC_IDENTI y
+      // ASC_NUMERO y se rehacen las filas de los dos. Si el asiento enlazado ya no existe (iAsientoId = 0) se crea uno nuevo.
+      final String sFechaSql  = _fechaCastSql('${iDia.toString().padLeft(2, '0')}/${iMes.toString().padLeft(2, '0')}/$iAno');
+      final String sComentSql = FirebirdService.escape(sComentarios);
+      final StringBuffer oScript = StringBuffer('SET BAIL ON;\nSET TERM ^ ;\n');
+      oScript.write('EXECUTE BLOCK\nAS\n  DECLARE VARIABLE ID_ASIENTO INTEGER;\n  DECLARE VARIABLE ID_COBRANZA INTEGER;\nBEGIN\n');
+      oScript.write(
+        '  EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSCAB('
+        '${Config.servidorNro}, $iAsientoId, $iEjercicio, $iSucursal, $sFechaSql, $iNumeroAsiento, $sComentSql) RETURNING_VALUES ID_ASIENTO;\n',
+      );
+      // Cabecera: SP_CONTA_GRABAR_COBRANZASCAB con sus 9 parámetros en el orden de las columnas de COBRANZASCAB. CBC_IDEASC (4º parámetro) es el ASC_IDENTI del asiento
+      // recién grabado (:ID_ASIENTO) y CBC_IDEFAC es la factura cobrada (VTC_IDENTI).
+      oScript.write(
+        '  EXECUTE PROCEDURE SP_CONTA_GRABAR_COBRANZASCAB('
+        '${Config.servidorNro}, $iIdentificador, $iSucursal, :ID_ASIENTO, $iFacturaId, $sFechaSql, '
+        '${FirebirdService.escape(sRecibo)}, ${dMonto.toStringAsFixed(4)}, $sComentSql) RETURNING_VALUES ID_COBRANZA;\n',
+      );
+      // Detalles del asiento y de la cobranza: se borran los previos de los dos y se insertan todas las filas nuevas (las del asiento son las mismas de la cobranza:
+      // cuenta, Debe, Haber y concepto). SP_CONTA_GRABAR_ASIENTOSDET y SP_CONTA_GRABAR_COBRANZASDET no devuelven valor.
+      oScript.write('  DELETE FROM ASIENTOSDET WHERE ASI_SERVID = ${Config.servidorNro} AND ASI_IDECAB = :ID_ASIENTO;\n');
+      oScript.write('  DELETE FROM COBRANZASDET WHERE COB_SERVID = ${Config.servidorNro} AND COB_IDECAB = :ID_COBRANZA;\n');
+      for (final Map<String, dynamic> oDet in listDetalles) {
+        final String sDebe  = ((oDet['debe']  as int) / 10000).toStringAsFixed(4);
+        final String sHaber = ((oDet['haber'] as int) / 10000).toStringAsFixed(4);
+        oScript.write(
+          '  EXECUTE PROCEDURE SP_CONTA_GRABAR_ASIENTOSDET(${Config.servidorNro}, 0, :ID_ASIENTO, ${oDet['cuenta']}, $sDebe, $sHaber, '
+          '${FirebirdService.escape(oDet['concepto'] as String)});\n',
+        );
+      }
+      for (final Map<String, dynamic> oDet in listDetalles) {
+        final String sDebe  = ((oDet['debe']  as int) / 10000).toStringAsFixed(4);
+        final String sHaber = ((oDet['haber'] as int) / 10000).toStringAsFixed(4);
+        oScript.write(
+          '  EXECUTE PROCEDURE SP_CONTA_GRABAR_COBRANZASDET(${Config.servidorNro}, 0, :ID_COBRANZA, ${oDet['cuenta']}, $sDebe, $sHaber, '
+          '${FirebirdService.escape(oDet['concepto'] as String)});\n',
+        );
+      }
+      oScript.write('END^\nSET TERM ; ^\n');
+      await oDb.execute(oScript.toString());
+
+      // La cobranza recién grabada (por su identificador al modificar, o por sucursal + recibo al crear) y el número de su asiento: el enlace es siempre
+      // COBRANZASCAB.CBC_IDEASC = ASIENTOSCAB.ASC_IDENTI y el número sale de ASIENTOSCAB.ASC_NUMERO (lo mismo que expone V_CONTA_ABM_COBRANZAS.CBC_NROASI).
+      final List<Map<String, dynamic>> lstGrabada = await oDb.query(
+        'SELECT FIRST 1 C.CBC_IDENTI, A.ASC_NUMERO FROM COBRANZASCAB C '
+        'LEFT JOIN ASIENTOSCAB A ON A.ASC_SERVID = C.CBC_SERVID AND A.ASC_IDENTI = C.CBC_IDEASC '
+        'WHERE C.CBC_SERVID = ${Config.servidorNro} AND '
+        '${(iIdentificador > 0) ? 'C.CBC_IDENTI = $iIdentificador' : 'C.CBC_IDESUC = $iSucursal AND TRIM(C.CBC_RECIBO) = ${FirebirdService.escape(sRecibo)}'} '
+        'ORDER BY C.CBC_IDENTI DESC',
+      );
+      if (lstGrabada.isEmpty) return _error(500, 'No se pudo recuperar la cobranza recién grabada');
+      final int iIdCobranza = _toInt(lstGrabada.first['cbc_identi']);
+      iNumeroAsiento = _toInt(lstGrabada.first['asc_numero']);
+      return _json(<String, dynamic>{'identificador': iIdCobranza, 'numeroAsiento': iNumeroAsiento});
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('UQ_COBRANZASDET')) return _error(400, 'La misma cuenta no puede repetirse en dos filas del detalle');
+      if (sMsg.contains('CHK_COBRANZASDET')) return _error(400, 'Cada fila de detalle debe tener importe solo en el Debe o solo en el Haber');
+      if (sMsg.contains('UQ_COBRANZASCAB')) return _error(400, 'Ya existe una cobranza con ese Recibo N° en esta sucursal');
+      if (sMsg.contains('CHK_COBRANZASCAB1')) return _error(400, 'El Monto cobrado debe ser mayor que cero');
+      if (sMsg.contains('CHK_COBRANZASCAB')) return _error(400, 'El Recibo N° es obligatorio');
+      if (sMsg.contains('FOREIGN KEY')) return _error(400, 'La sucursal, la factura o una cuenta del detalle no existe');
+      return _error(500, 'Error de BD: $oError');
+    }
+  }
+
+  /// DELETE /api/conta/cobranzas/<servid>/<identi>. Borra el asiento de la cobranza (ASIENTOSDET y ASIENTOSCAB, si CBC_IDEASC apunta a uno), los detalles (COBRANZASDET)
+  /// y la cabecera (COBRANZASCAB), todo en un solo script con SET BAIL ON. COBRANZASCAB.CBC_IDEASC no tiene FK: el asiento se borra a mano, igual que el de una compra,
+  /// una venta o una retención.
+  Future<Response> _borrarCobranza(Request req, String servid, String identi) async {
+    final int iServidor = int.tryParse(servid) ?? 0;
+    final int iIdenti   = int.tryParse(identi) ?? 0;
+    if (iServidor != Config.servidorNro) return _error(400, 'Servidor inválido');
+    if (iIdenti <= 0)                    return _error(400, 'Identificador inválido');
+
+    final FirebirdService oDb = FirebirdService(databasePath: req.context['bdPath'] as String, user: Config.fbUser, password: Config.fbPassword, isqlPath: Config.isqlPath);
+    try {
+      // El asiento de la cobranza viaja por su identificador (CBC_IDEASC = ASC_IDENTI).
+      final List<Map<String, dynamic>> lstCab = await oDb.query(
+        'SELECT CBC_IDEASC FROM COBRANZASCAB WHERE CBC_SERVID = $iServidor AND CBC_IDENTI = $iIdenti',
+      );
+      final int iAsientoId = (lstCab.isEmpty) ? 0 : _toInt(lstCab.first['cbc_ideasc']);
+      final StringBuffer oScript = StringBuffer('SET BAIL ON;\n');
+      if (iAsientoId > 0) {
+        oScript.write('DELETE FROM ASIENTOSDET WHERE ASI_SERVID = $iServidor AND ASI_IDECAB = $iAsientoId;\n');
+        oScript.write('DELETE FROM ASIENTOSCAB WHERE ASC_SERVID = $iServidor AND ASC_IDENTI = $iAsientoId;\n');
+      }
+      oScript.write('DELETE FROM COBRANZASDET WHERE COB_SERVID = $iServidor AND COB_IDECAB = $iIdenti;\n');
+      oScript.write('DELETE FROM COBRANZASCAB WHERE CBC_SERVID = $iServidor AND CBC_IDENTI = $iIdenti');
+      await oDb.execute(oScript.toString());
+      return _json(null);
+    } on FirebirdException catch (oError) {
+      final String sMsg = oError.message;
+      if (sMsg.contains('FOREIGN KEY')) return _error(400, 'La cobranza está en uso y no se puede eliminar');
       return _error(500, 'Error de BD: $oError');
     }
   }
